@@ -1,0 +1,12 @@
+# Short run to check the pipeline end to end.
+base_model: Qwen/Qwen3.5-0.8B
+train_path: data/train.jsonl
+eval_path: data/eval.jsonl
+output_dir: outputs/toolcall-smoke
+epochs: 1
+max_train_examples: 500
+batch_size: 8
+grad_accum: 1
+lr: 3.0e-4
+eval_limit: 60
+log_every: 10

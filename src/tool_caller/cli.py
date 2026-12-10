@@ -1,0 +1,93 @@
+"""CLI: `tool-caller {build-data,train,eval,call}`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+from collections import Counter
+from pathlib import Path
+
+from .common import check_model_path
+
+DEFAULT_ADAPTER = "outputs/tool-caller-lora"
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="tool-caller")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("build-data", help="Generate synthetic train/eval data with gold arguments")
+    b.add_argument("--out-dir", default="data")
+    b.add_argument("--n-train", type=int, default=4000)
+    b.add_argument("--n-eval", type=int, default=300)
+    b.add_argument("--seed", type=int, default=0)
+
+    t = sub.add_parser("train", help="LoRA fine-tune")
+    t.add_argument("--config", default="configs/train.yaml")
+    t.add_argument("--output-dir")
+    t.add_argument("--epochs", type=int)
+    t.add_argument("--max-train-examples", type=int)
+    t.add_argument("--device")
+
+    e = sub.add_parser("eval", help="Evaluate tool choice + arguments")
+    e.add_argument("--model", default=DEFAULT_ADAPTER)
+    e.add_argument("--data", default="data/eval.jsonl")
+    e.add_argument("--limit", type=int)
+    e.add_argument("--device")
+    e.add_argument("--report")
+
+    c = sub.add_parser("call", help="Pick a tool and generate its arguments for one request")
+    c.add_argument("query")
+    c.add_argument("--model", default=DEFAULT_ADAPTER)
+    c.add_argument("--execute", action="store_true",
+                   help="Run the tool (calculator locally; weather calls the Open-Meteo API)")
+    c.add_argument("--tokens", action="store_true", help="Show per-token probabilities of generated values")
+    c.add_argument("--device")
+
+    a = p.parse_args(argv)
+
+    if a.cmd == "build-data":
+        from .data import generate, save
+
+        tr, ev = generate(a.n_train, "train", a.seed), generate(a.n_eval, "eval", a.seed + 1)
+        save(tr, Path(a.out_dir) / "train.jsonl")
+        save(ev, Path(a.out_dir) / "eval.jsonl")
+        print(json.dumps({"train": Counter(x.tool for x in tr), "eval": Counter(x.tool for x in ev)}, indent=2))
+
+    elif a.cmd == "train":
+        from .common import TrainConfig
+        from .train import train
+
+        train(TrainConfig.from_yaml(a.config, output_dir=a.output_dir, epochs=a.epochs, device=a.device,
+                                    max_train_examples=a.max_train_examples))
+
+    elif a.cmd == "eval":
+        from .data import load
+        from .evaluate import evaluate
+        from .model import ToolCaller
+
+        check_model_path(p, a.model)
+        examples = load(a.data)
+        if a.limit:
+            examples = random.Random(0).sample(examples, min(a.limit, len(examples)))
+        report = evaluate(ToolCaller.load(a.model, a.device), examples)
+        print(json.dumps(report["summary"], indent=2))
+        print(f"{len(report['errors'])} errors; first few:")
+        for err in report["errors"][:8]:
+            print("  ", json.dumps(err, ensure_ascii=False))
+        if a.report:
+            Path(a.report).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.report).write_text(json.dumps(report, indent=2, ensure_ascii=False))
+
+    elif a.cmd == "call":
+        from .model import ToolCaller
+
+        check_model_path(p, a.model)
+        call = ToolCaller.load(a.model, a.device).call(a.query, execute_tool=a.execute)
+        d = call.to_dict(tokens=a.tokens)
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

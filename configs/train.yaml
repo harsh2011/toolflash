@@ -1,0 +1,17 @@
+# LoRA fine-tune of Qwen3.5-0.8B as a two-tool caller (calculator, get_weather).
+base_model: Qwen/Qwen3.5-0.8B
+train_path: data/train.jsonl
+eval_path: data/eval.jsonl
+output_dir: outputs/tool-caller-lora
+device: auto
+seed: 42
+epochs: 2
+batch_size: 8
+grad_accum: 2
+lr: 2.0e-4
+warmup_ratio: 0.05
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+eval_limit: 100       # eval generates text, so keep the in-training check small
+log_every: 10

@@ -1,0 +1,124 @@
+"""LoRA fine-tuning of the two-tool caller.
+
+Loss = cross-entropy over the answer tokens: the tool letter, then the JSON arguments, then end-of-turn.
+Tool order in the prompt is reshuffled every epoch, so the letter must be read, not memorised.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+import torch
+import torch.nn.functional as F
+
+from .common import TrainConfig, load_base, pad_batch
+from .data import ToolExample, load
+from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
+
+
+def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], int]:
+    """(prompt + answer ids, index where the answer starts)."""
+    tools = list(TOOL_ORDER)
+    rng.shuffle(tools)
+    prompt = tok(build_prompt(tok, ex.query, tools), add_special_tokens=False)["input_ids"]
+    return prompt + target_ids(tok, tools, ex.tool, ex.arguments), len(prompt)
+
+
+def answer_loss(model, ids: torch.Tensor, mask: torch.Tensor, starts: list[int], ends: list[int]):
+    """Mean CE over answer tokens. Hidden states are computed for the full sequence, but the LM head
+    (248k vocab) runs only at positions that predict answer tokens. Also returns first-token (tool) accuracy."""
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    hidden = base.model(input_ids=ids, attention_mask=mask).last_hidden_state
+    rows, pos = [], []
+    for b, (s, e) in enumerate(zip(starts, ends)):
+        rows += [b] * (e - s)
+        pos += list(range(s - 1, e - 1))  # position t predicts token t+1
+    rows_t, pos_t = torch.tensor(rows, device=ids.device), torch.tensor(pos, device=ids.device)
+    logits = base.lm_head(hidden[rows_t, pos_t]).float()
+    targets = ids[rows_t, pos_t + 1]
+    loss = F.cross_entropy(logits, targets)
+    first = torch.tensor([sum(e - s for s, e in zip(starts[:b], ends[:b])) for b in range(len(starts))], device=ids.device)
+    tool_correct = (logits[first].argmax(-1) == targets[first]).sum().item()
+    return loss, tool_correct
+
+
+def train(cfg: TrainConfig) -> Path:
+    from peft import LoraConfig, get_peft_model
+
+    rng = random.Random(cfg.seed)
+    torch.manual_seed(cfg.seed)
+    out = Path(cfg.output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    train_ex = load(cfg.train_path)
+    if cfg.max_train_examples:
+        train_ex = rng.sample(train_ex, min(cfg.max_train_examples, len(train_ex)))
+    eval_ex = load(cfg.eval_path) if cfg.eval_path and Path(cfg.eval_path).exists() else []
+    if eval_ex and cfg.eval_limit:
+        eval_ex = random.Random(0).sample(eval_ex, min(cfg.eval_limit, len(eval_ex)))
+
+    model, tok = load_base(cfg.base_model, cfg.device)
+    model.gradient_checkpointing_enable()
+    model.enable_input_require_grads()
+    model = get_peft_model(model, LoraConfig(r=cfg.lora_r, lora_alpha=cfg.lora_alpha, lora_dropout=cfg.lora_dropout,
+                                             target_modules=cfg.lora_targets, task_type="CAUSAL_LM"))
+    model.print_trainable_parameters()
+    dev = next(model.parameters()).device
+
+    total = math.ceil(len(train_ex) / (cfg.batch_size * cfg.grad_accum)) * cfg.epochs
+    warmup = max(1, int(total * cfg.warmup_ratio))
+    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=cfg.lr, weight_decay=cfg.weight_decay)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (s + 1) / warmup if s < warmup else
+                                              0.5 * (1 + math.cos(math.pi * min(1.0, (s - warmup) / max(1, total - warmup)))))
+    print(f"train={len(train_ex)} eval={len(eval_ex)} device={dev} optimizer_steps={total}", flush=True)
+
+    step, t0, history = 0, time.time(), []
+    if eval_ex:
+        history.append({"step": 0, **quick_eval(model, tok, eval_ex)})
+        print("eval", history[-1], flush=True)
+    for epoch in range(cfg.epochs):
+        feats = [featurize(tok, ex, rng) for ex in train_ex]
+        order = sorted(range(len(feats)), key=lambda i: len(feats[i][0]) + rng.random() * 20)
+        batches = [order[i : i + cfg.batch_size] for i in range(0, len(order), cfg.batch_size)]
+        rng.shuffle(batches)
+        model.train()
+        run_loss, run_n, run_correct, run_seen = 0.0, 0, 0, 0
+        for bi, idx in enumerate(batches):
+            seqs = [feats[i][0] for i in idx]
+            ids, mask = pad_batch(seqs, tok.pad_token_id)
+            loss, correct = answer_loss(model, ids.to(dev), mask.to(dev), [feats[i][1] for i in idx], [len(s) for s in seqs])
+            (loss / cfg.grad_accum).backward()
+            run_loss += loss.item(); run_n += 1; run_correct += correct; run_seen += len(idx)
+            if (bi + 1) % cfg.grad_accum == 0 or bi + 1 == len(batches):
+                torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0)
+                opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+                step += 1
+                if step % cfg.log_every == 0:
+                    print(f"epoch {epoch} step {step}/{total} loss {run_loss / run_n:.4f} "
+                          f"tool_acc {run_correct / run_seen:.3f} lr {sched.get_last_lr()[0]:.2e} "
+                          f"{time.time() - t0:.0f}s", flush=True)
+                    run_loss, run_n, run_correct, run_seen = 0.0, 0, 0, 0
+        if eval_ex:
+            history.append({"step": step, "epoch": epoch, **quick_eval(model, tok, eval_ex)})
+            print("eval", history[-1], flush=True)
+
+    model.save_pretrained(out)
+    tok.save_pretrained(out)
+    (out / "train_config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    (out / "history.json").write_text(json.dumps(history, indent=2))
+    print(f"saved adapter to {out} ({time.time() - t0:.0f}s)", flush=True)
+    return out
+
+
+def quick_eval(model, tok, examples) -> dict:
+    from .evaluate import evaluate
+
+    model.eval()
+    try:
+        return evaluate(ToolCaller(model, tok), examples, verbose=False)["summary"]
+    finally:
+        model.train()

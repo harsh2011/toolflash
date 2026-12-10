@@ -1,0 +1,300 @@
+{"query": "what's 505185 + 28 * 6", "tool": "calculator", "arguments": {"expression": "505185 + 28 * 6"}, "kind": "calc_combo"}
+{"query": "compute 8,970-968.1", "tool": "calculator", "arguments": {"expression": "8970 - 968.1"}, "kind": "calc_sub"}
+{"query": "Is it windy in Austin right now? in fahrenheit", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Hyderabad?", "tool": "get_weather", "arguments": {"location": "Hyderabad"}, "kind": "weather"}
+{"query": "Temperature in Seattle this weekend?", "tool": "get_weather", "arguments": {"location": "Seattle", "date": "this weekend"}, "kind": "weather"}
+{"query": "How hot is it in Manila tomorrow?", "tool": "get_weather", "arguments": {"location": "Manila", "date": "tomorrow"}, "kind": "weather"}
+{"query": "Is it windy in New York Tuesday? in celsius", "tool": "get_weather", "arguments": {"location": "New York", "date": "tuesday", "unit": "celsius"}, "kind": "weather"}
+{"query": "Is it windy in Hanoi on Saturday?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "saturday"}, "kind": "weather"}
+{"query": "How hot is it in Austin right now?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today"}, "kind": "weather"}
+{"query": "Is it windy in Boston on Monday?", "tool": "get_weather", "arguments": {"location": "Boston", "date": "monday"}, "kind": "weather"}
+{"query": "calculate 5+847,223", "tool": "calculator", "arguments": {"expression": "5 + 847223"}, "kind": "calc_add"}
+{"query": "give me tips for studying algebra", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "how hot is it in cairo?", "tool": "get_weather", "arguments": {"location": "Cairo"}, "kind": "weather"}
+{"query": "what's √1156", "tool": "calculator", "arguments": {"expression": "sqrt(1156)"}, "kind": "calc_sqrt"}
+{"query": "how hot is it in hanoi this weekend?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "this weekend"}, "kind": "weather"}
+{"query": "Is it windy in Hanoi?", "tool": "get_weather", "arguments": {"location": "Hanoi"}, "kind": "weather"}
+{"query": "6 boxes at $701875 per box, total cost?", "tool": "calculator", "arguments": {"expression": "6 * 701875"}, "kind": "calc_unit_cost"}
+{"query": "find 25 percent of 6", "tool": "calculator", "arguments": {"expression": "6 * 25 / 100"}, "kind": "calc_pct"}
+{"query": "compute 993,515 ÷ 8,288", "tool": "calculator", "arguments": {"expression": "993515 / 8288"}, "kind": "calc_div"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "3 boxes at $931.32 per box, total cost?", "tool": "calculator", "arguments": {"expression": "3 * 931.32"}, "kind": "calc_unit_cost"}
+{"query": "What's the product of 9933 and 45?", "tool": "calculator", "arguments": {"expression": "9933 * 45"}, "kind": "calc_mul"}
+{"query": "calculate 20+781.34", "tool": "calculator", "arguments": {"expression": "20 + 781.34"}, "kind": "calc_add"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "find 25 percent of 827.1", "tool": "calculator", "arguments": {"expression": "827.1 * 25 / 100"}, "kind": "calc_pct"}
+{"query": "compute 103.63 ÷ 542.84", "tool": "calculator", "arguments": {"expression": "103.63 / 542.84"}, "kind": "calc_div"}
+{"query": "calculate 924.75+42", "tool": "calculator", "arguments": {"expression": "924.75 + 42"}, "kind": "calc_add"}
+{"query": "average these: 259.6 6,005 104,884", "tool": "calculator", "arguments": {"expression": "(259.6 + 6005 + 104884) / 3"}, "kind": "calc_avg"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "average these: 651090 92.9 6,682", "tool": "calculator", "arguments": {"expression": "(651090 + 92.9 + 6682) / 3"}, "kind": "calc_avg"}
+{"query": "what's 1753 + 87 * 3", "tool": "calculator", "arguments": {"expression": "1753 + 87 * 3"}, "kind": "calc_combo"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Hanoi Tuesday? (celsius please)", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "tuesday", "unit": "celsius"}, "kind": "weather"}
+{"query": "Temperature in Dublin right now?", "tool": "get_weather", "arguments": {"location": "Dublin", "date": "today"}, "kind": "weather"}
+{"query": "calculate a 25 percent tip for $5", "tool": "calculator", "arguments": {"expression": "5 * 25 / 100"}, "kind": "calc_tip"}
+{"query": "what's √95451", "tool": "calculator", "arguments": {"expression": "sqrt(95451)"}, "kind": "calc_sqrt"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what's √1156", "tool": "calculator", "arguments": {"expression": "sqrt(1156)"}, "kind": "calc_sqrt"}
+{"query": "temperature in seoul on saturday?", "tool": "get_weather", "arguments": {"location": "Seoul", "date": "saturday"}, "kind": "weather"}
+{"query": "Is it windy in Toronto? in celsius", "tool": "get_weather", "arguments": {"location": "Toronto", "unit": "celsius"}, "kind": "weather"}
+{"query": "Temperature in Berlin on Monday?", "tool": "get_weather", "arguments": {"location": "Berlin", "date": "monday"}, "kind": "weather"}
+{"query": "calculate a 33 percent tip for $3573", "tool": "calculator", "arguments": {"expression": "3573 * 33 / 100"}, "kind": "calc_tip"}
+{"query": "temperature in austin on monday?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "monday"}, "kind": "weather"}
+{"query": "Temperature in Singapore?", "tool": "get_weather", "arguments": {"location": "Singapore"}, "kind": "weather"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 51-25.1", "tool": "calculator", "arguments": {"expression": "51 - 25.1"}, "kind": "calc_sub"}
+{"query": "Is it windy in Pune tonight?", "tool": "get_weather", "arguments": {"location": "Pune", "date": "today"}, "kind": "weather"}
+{"query": "what's 223,819 + 767373 * 10", "tool": "calculator", "arguments": {"expression": "223819 + 767373 * 10"}, "kind": "calc_combo"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Hanoi today?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "today"}, "kind": "weather"}
+{"query": "average these: 681,461 766321 52", "tool": "calculator", "arguments": {"expression": "(681461 + 766321 + 52) / 3"}, "kind": "calc_avg"}
+{"query": "Give me tips for studying algebra", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Singapore tonight?, in Celsius", "tool": "get_weather", "arguments": {"location": "Singapore", "date": "today", "unit": "celsius"}, "kind": "weather"}
+{"query": "compute 66-4,618", "tool": "calculator", "arguments": {"expression": "66 - 4618"}, "kind": "calc_sub"}
+{"query": "Temperature in Mumbai right now?", "tool": "get_weather", "arguments": {"location": "Mumbai", "date": "today"}, "kind": "weather"}
+{"query": "If something costs $35 and is 15% off, final price?", "tool": "calculator", "arguments": {"expression": "35 * (1 - 15 / 100)"}, "kind": "calc_discount"}
+{"query": "average these: 2,527 22 440.8", "tool": "calculator", "arguments": {"expression": "(2527 + 22 + 440.8) / 3"}, "kind": "calc_avg"}
+{"query": "2 boxes at $6,604 per box, total cost?", "tool": "calculator", "arguments": {"expression": "2 * 6604"}, "kind": "calc_unit_cost"}
+{"query": "how hot is it in seoul on friday?", "tool": "get_weather", "arguments": {"location": "Seoul", "date": "friday"}, "kind": "weather"}
+{"query": "compute 98 ÷ 462.65", "tool": "calculator", "arguments": {"expression": "98 / 462.65"}, "kind": "calc_div"}
+{"query": "what causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 19 raised to 12", "tool": "calculator", "arguments": {"expression": "19 ** 12"}, "kind": "calc_pow"}
+{"query": "If something costs $61 and is 15% off, final price?", "tool": "calculator", "arguments": {"expression": "61 * (1 - 15 / 100)"}, "kind": "calc_discount"}
+{"query": "Is it windy in Nairobi on Monday?", "tool": "get_weather", "arguments": {"location": "Nairobi", "date": "monday"}, "kind": "weather"}
+{"query": "find 33 percent of 9774", "tool": "calculator", "arguments": {"expression": "9774 * 33 / 100"}, "kind": "calc_pct"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "How hot is it in Berlin tomorrow? (celsius please)", "tool": "get_weather", "arguments": {"location": "Berlin", "date": "tomorrow", "unit": "celsius"}, "kind": "weather"}
+{"query": "compute 14-2,200", "tool": "calculator", "arguments": {"expression": "14 - 2200"}, "kind": "calc_sub"}
+{"query": "calculate a 10 percent tip for $1052", "tool": "calculator", "arguments": {"expression": "1052 * 10 / 100"}, "kind": "calc_tip"}
+{"query": "calculate a 18 percent tip for $584.0", "tool": "calculator", "arguments": {"expression": "584.0 * 18 / 100"}, "kind": "calc_tip"}
+{"query": "calculate a 33 percent tip for $18", "tool": "calculator", "arguments": {"expression": "18 * 33 / 100"}, "kind": "calc_tip"}
+{"query": "2 of us owe $572.96 total, per person?", "tool": "calculator", "arguments": {"expression": "572.96 / 2"}, "kind": "calc_share"}
+{"query": "what's √19447", "tool": "calculator", "arguments": {"expression": "sqrt(19447)"}, "kind": "calc_sqrt"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what's √4489", "tool": "calculator", "arguments": {"expression": "sqrt(4489)"}, "kind": "calc_sqrt"}
+{"query": "Give me tips for studying algebra", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 892.01 ÷ 48", "tool": "calculator", "arguments": {"expression": "892.01 / 48"}, "kind": "calc_div"}
+{"query": "what's √15736", "tool": "calculator", "arguments": {"expression": "sqrt(15736)"}, "kind": "calc_sqrt"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Lisbon right now?", "tool": "get_weather", "arguments": {"location": "Lisbon", "date": "today"}, "kind": "weather"}
+{"query": "find 75 percent of 77", "tool": "calculator", "arguments": {"expression": "77 * 75 / 100"}, "kind": "calc_pct"}
+{"query": "calculate 676,723+768.1", "tool": "calculator", "arguments": {"expression": "676723 + 768.1"}, "kind": "calc_add"}
+{"query": "find 20 percent of 589.4", "tool": "calculator", "arguments": {"expression": "589.4 * 20 / 100"}, "kind": "calc_pct"}
+{"query": "compute 25 raised to 12", "tool": "calculator", "arguments": {"expression": "25 ** 12"}, "kind": "calc_pow"}
+{"query": "calculate 238,880+780,200", "tool": "calculator", "arguments": {"expression": "238880 + 780200"}, "kind": "calc_add"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Temperature in Cape Town tonight?", "tool": "get_weather", "arguments": {"location": "Cape Town", "date": "today"}, "kind": "weather"}
+{"query": "average these: 185241 8,893 809.6", "tool": "calculator", "arguments": {"expression": "(185241 + 8893 + 809.6) / 3"}, "kind": "calc_avg"}
+{"query": "Is it windy in Pune?", "tool": "get_weather", "arguments": {"location": "Pune"}, "kind": "weather"}
+{"query": "Temperature in Berlin on Friday?", "tool": "get_weather", "arguments": {"location": "Berlin", "date": "friday"}, "kind": "weather"}
+{"query": "compute 568660 ÷ 4,526", "tool": "calculator", "arguments": {"expression": "568660 / 4526"}, "kind": "calc_div"}
+{"query": "what's 580.39 + 351,842 * 11", "tool": "calculator", "arguments": {"expression": "580.39 + 351842 * 11"}, "kind": "calc_combo"}
+{"query": "What's the product of 225.6 and 247238?", "tool": "calculator", "arguments": {"expression": "225.6 * 247238"}, "kind": "calc_mul"}
+{"query": "11 of us owe $292,144 total, per person?", "tool": "calculator", "arguments": {"expression": "292144 / 11"}, "kind": "calc_share"}
+{"query": "6 of us owe $33 total, per person?", "tool": "calculator", "arguments": {"expression": "33 / 6"}, "kind": "calc_share"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "find 40 percent of 508,687", "tool": "calculator", "arguments": {"expression": "508687 * 40 / 100"}, "kind": "calc_pct"}
+{"query": "If something costs $294095 and is 33% off, final price?", "tool": "calculator", "arguments": {"expression": "294095 * (1 - 33 / 100)"}, "kind": "calc_discount"}
+{"query": "is it windy in austin tonight?, in celsius", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today", "unit": "celsius"}, "kind": "weather"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What's the product of 405.8 and 18582?", "tool": "calculator", "arguments": {"expression": "405.8 * 18582"}, "kind": "calc_mul"}
+{"query": "calculate 4,623+79", "tool": "calculator", "arguments": {"expression": "4623 + 79"}, "kind": "calc_add"}
+{"query": "Is it windy in Nairobi?", "tool": "get_weather", "arguments": {"location": "Nairobi"}, "kind": "weather"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "7 of us owe $275,804 total, per person?", "tool": "calculator", "arguments": {"expression": "275804 / 7"}, "kind": "calc_share"}
+{"query": "Is it windy in Dubai tomorrow? (fahrenheit please)", "tool": "get_weather", "arguments": {"location": "Dubai", "date": "tomorrow", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "average these: 28 1733 329.4", "tool": "calculator", "arguments": {"expression": "(28 + 1733 + 329.4) / 3"}, "kind": "calc_avg"}
+{"query": "9 boxes at $136259 per box, total cost?", "tool": "calculator", "arguments": {"expression": "9 * 136259"}, "kind": "calc_unit_cost"}
+{"query": "How hot is it in Lisbon?", "tool": "get_weather", "arguments": {"location": "Lisbon"}, "kind": "weather"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 934.6 ÷ 76", "tool": "calculator", "arguments": {"expression": "934.6 / 76"}, "kind": "calc_div"}
+{"query": "how hot is it in hanoi tonight?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "today"}, "kind": "weather"}
+{"query": "compute 68-301580", "tool": "calculator", "arguments": {"expression": "68 - 301580"}, "kind": "calc_sub"}
+{"query": "what's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "If something costs $37 and is 12.5% off, final price?", "tool": "calculator", "arguments": {"expression": "37 * (1 - 12.5 / 100)"}, "kind": "calc_discount"}
+{"query": "find 33 percent of 18", "tool": "calculator", "arguments": {"expression": "18 * 33 / 100"}, "kind": "calc_pct"}
+{"query": "compute 78.0 ÷ 447522", "tool": "calculator", "arguments": {"expression": "78.0 / 447522"}, "kind": "calc_div"}
+{"query": "compute 322309 ÷ 64", "tool": "calculator", "arguments": {"expression": "322309 / 64"}, "kind": "calc_div"}
+{"query": "calculate a 33 percent tip for $953", "tool": "calculator", "arguments": {"expression": "953 * 33 / 100"}, "kind": "calc_tip"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "12 of us owe $717.3 total, per person?", "tool": "calculator", "arguments": {"expression": "717.3 / 12"}, "kind": "calc_share"}
+{"query": "is it windy in kyoto?", "tool": "get_weather", "arguments": {"location": "Kyoto"}, "kind": "weather"}
+{"query": "What's the product of 60 and 8,925?", "tool": "calculator", "arguments": {"expression": "60 * 8925"}, "kind": "calc_mul"}
+{"query": "what's √1444", "tool": "calculator", "arguments": {"expression": "sqrt(1444)"}, "kind": "calc_sqrt"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Is it windy in Vienna today?", "tool": "get_weather", "arguments": {"location": "Vienna", "date": "today"}, "kind": "weather"}
+{"query": "find 5 percent of 595.94", "tool": "calculator", "arguments": {"expression": "595.94 * 5 / 100"}, "kind": "calc_pct"}
+{"query": "calculate a 20 percent tip for $749.8", "tool": "calculator", "arguments": {"expression": "749.8 * 20 / 100"}, "kind": "calc_tip"}
+{"query": "what's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "calculate a 5 percent tip for $76", "tool": "calculator", "arguments": {"expression": "76 * 5 / 100"}, "kind": "calc_tip"}
+{"query": "what's 397.25 + 88553 * 10", "tool": "calculator", "arguments": {"expression": "397.25 + 88553 * 10"}, "kind": "calc_combo"}
+{"query": "compute 783376 ÷ 88,774", "tool": "calculator", "arguments": {"expression": "783376 / 88774"}, "kind": "calc_div"}
+{"query": "Give me tips for studying algebra", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "How hot is it in Seattle on Monday?, in Celsius", "tool": "get_weather", "arguments": {"location": "Seattle", "date": "monday", "unit": "celsius"}, "kind": "weather"}
+{"query": "Temperature in Mumbai tonight?", "tool": "get_weather", "arguments": {"location": "Mumbai", "date": "today"}, "kind": "weather"}
+{"query": "10 boxes at $628 per box, total cost?", "tool": "calculator", "arguments": {"expression": "10 * 628"}, "kind": "calc_unit_cost"}
+{"query": "compute 17 raised to 11", "tool": "calculator", "arguments": {"expression": "17 ** 11"}, "kind": "calc_pow"}
+{"query": "is it windy in seattle?", "tool": "get_weather", "arguments": {"location": "Seattle"}, "kind": "weather"}
+{"query": "Is it windy in Seoul?", "tool": "get_weather", "arguments": {"location": "Seoul"}, "kind": "weather"}
+{"query": "Temperature in Manila this weekend?", "tool": "get_weather", "arguments": {"location": "Manila", "date": "this weekend"}, "kind": "weather"}
+{"query": "Is it windy in Lisbon today?", "tool": "get_weather", "arguments": {"location": "Lisbon", "date": "today"}, "kind": "weather"}
+{"query": "Temperature in Manila tonight?", "tool": "get_weather", "arguments": {"location": "Manila", "date": "today"}, "kind": "weather"}
+{"query": "If something costs $356.6 and is 15% off, final price?", "tool": "calculator", "arguments": {"expression": "356.6 * (1 - 15 / 100)"}, "kind": "calc_discount"}
+{"query": "8 boxes at $439,560 per box, total cost?", "tool": "calculator", "arguments": {"expression": "8 * 439560"}, "kind": "calc_unit_cost"}
+{"query": "Temperature in Berlin?", "tool": "get_weather", "arguments": {"location": "Berlin"}, "kind": "weather"}
+{"query": "How hot is it in Hanoi Tuesday?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "tuesday"}, "kind": "weather"}
+{"query": "11 of us owe $5134 total, per person?", "tool": "calculator", "arguments": {"expression": "5134 / 11"}, "kind": "calc_share"}
+{"query": "Is it windy in Oslo?", "tool": "get_weather", "arguments": {"location": "Oslo"}, "kind": "weather"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "How hot is it in Dubai today?", "tool": "get_weather", "arguments": {"location": "Dubai", "date": "today"}, "kind": "weather"}
+{"query": "How hot is it in Austin today?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today"}, "kind": "weather"}
+{"query": "calculate 619,967+3,092", "tool": "calculator", "arguments": {"expression": "619967 + 3092"}, "kind": "calc_add"}
+{"query": "How hot is it in Berlin?", "tool": "get_weather", "arguments": {"location": "Berlin"}, "kind": "weather"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "How hot is it in Lima?", "tool": "get_weather", "arguments": {"location": "Lima"}, "kind": "weather"}
+{"query": "what does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "calculate 3,701+527.2", "tool": "calculator", "arguments": {"expression": "3701 + 527.2"}, "kind": "calc_add"}
+{"query": "Temperature in Seattle? (celsius please)", "tool": "get_weather", "arguments": {"location": "Seattle", "unit": "celsius"}, "kind": "weather"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what's 532.2 + 370.8 * 7", "tool": "calculator", "arguments": {"expression": "532.2 + 370.8 * 7"}, "kind": "calc_combo"}
+{"query": "average these: 711.0 84 4,259", "tool": "calculator", "arguments": {"expression": "(711.0 + 84 + 4259) / 3"}, "kind": "calc_avg"}
+{"query": "recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "calculate a 75 percent tip for $844.1", "tool": "calculator", "arguments": {"expression": "844.1 * 75 / 100"}, "kind": "calc_tip"}
+{"query": "Is it windy in Vienna?", "tool": "get_weather", "arguments": {"location": "Vienna"}, "kind": "weather"}
+{"query": "compute 33.57-711.2", "tool": "calculator", "arguments": {"expression": "33.57 - 711.2"}, "kind": "calc_sub"}
+{"query": "find 40 percent of 396805", "tool": "calculator", "arguments": {"expression": "396805 * 40 / 100"}, "kind": "calc_pct"}
+{"query": "how hot is it in dubai on saturday?", "tool": "get_weather", "arguments": {"location": "Dubai", "date": "saturday"}, "kind": "weather"}
+{"query": "what's 447 + 96,465 * 12", "tool": "calculator", "arguments": {"expression": "447 + 96465 * 12"}, "kind": "calc_combo"}
+{"query": "Is it windy in Austin tonight? (celsius please)", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today", "unit": "celsius"}, "kind": "weather"}
+{"query": "compute 29 raised to 12", "tool": "calculator", "arguments": {"expression": "29 ** 12"}, "kind": "calc_pow"}
+{"query": "What's the product of 4235 and 416.1?", "tool": "calculator", "arguments": {"expression": "4235 * 416.1"}, "kind": "calc_mul"}
+{"query": "calculate a 12.5 percent tip for $79", "tool": "calculator", "arguments": {"expression": "79 * 12.5 / 100"}, "kind": "calc_tip"}
+{"query": "Temperature in São Paulo right now?", "tool": "get_weather", "arguments": {"location": "São Paulo", "date": "today"}, "kind": "weather"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "How hot is it in Manila on Saturday?", "tool": "get_weather", "arguments": {"location": "Manila", "date": "saturday"}, "kind": "weather"}
+{"query": "compute 441.98 ÷ 19", "tool": "calculator", "arguments": {"expression": "441.98 / 19"}, "kind": "calc_div"}
+{"query": "Is it windy in Austin this weekend?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "this weekend"}, "kind": "weather"}
+{"query": "Temperature in Bangalore? in fahrenheit", "tool": "get_weather", "arguments": {"location": "Bangalore", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "Temperature in Oslo right now?", "tool": "get_weather", "arguments": {"location": "Oslo", "date": "today"}, "kind": "weather"}
+{"query": "What's the product of 340.79 and 85?", "tool": "calculator", "arguments": {"expression": "340.79 * 85"}, "kind": "calc_mul"}
+{"query": "6 of us owe $2349 total, per person?", "tool": "calculator", "arguments": {"expression": "2349 / 6"}, "kind": "calc_share"}
+{"query": "Is it windy in Tokyo tomorrow?", "tool": "get_weather", "arguments": {"location": "Tokyo", "date": "tomorrow"}, "kind": "weather"}
+{"query": "Temperature in Berlin tonight?", "tool": "get_weather", "arguments": {"location": "Berlin", "date": "today"}, "kind": "weather"}
+{"query": "Is it windy in Dublin?", "tool": "get_weather", "arguments": {"location": "Dublin"}, "kind": "weather"}
+{"query": "What's the product of 610.8 and 982.54?", "tool": "calculator", "arguments": {"expression": "610.8 * 982.54"}, "kind": "calc_mul"}
+{"query": "Temperature in Pune?, in Fahrenheit", "tool": "get_weather", "arguments": {"location": "Pune", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "how hot is it in cape town on friday? (celsius please)", "tool": "get_weather", "arguments": {"location": "Cape Town", "date": "friday", "unit": "celsius"}, "kind": "weather"}
+{"query": "compute 990,244-599681", "tool": "calculator", "arguments": {"expression": "990244 - 599681"}, "kind": "calc_sub"}
+{"query": "set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "average these: 5740 880.13 3,779", "tool": "calculator", "arguments": {"expression": "(5740 + 880.13 + 3779) / 3"}, "kind": "calc_avg"}
+{"query": "how hot is it in pune on monday? (fahrenheit please)", "tool": "get_weather", "arguments": {"location": "Pune", "date": "monday", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Temperature in Pune Tuesday?", "tool": "get_weather", "arguments": {"location": "Pune", "date": "tuesday"}, "kind": "weather"}
+{"query": "Is it windy in Hanoi this weekend? in celsius", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "this weekend", "unit": "celsius"}, "kind": "weather"}
+{"query": "is it windy in istanbul on saturday? in fahrenheit", "tool": "get_weather", "arguments": {"location": "Istanbul", "date": "saturday", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "How hot is it in Austin?, in Fahrenheit", "tool": "get_weather", "arguments": {"location": "Austin", "unit": "fahrenheit"}, "kind": "weather"}
+{"query": "2 of us owe $5,810 total, per person?", "tool": "calculator", "arguments": {"expression": "5810 / 2"}, "kind": "calc_share"}
+{"query": "How hot is it in Sydney?", "tool": "get_weather", "arguments": {"location": "Sydney"}, "kind": "weather"}
+{"query": "Temperature in Seoul this weekend?", "tool": "get_weather", "arguments": {"location": "Seoul", "date": "this weekend"}, "kind": "weather"}
+{"query": "how hot is it in boston? in celsius", "tool": "get_weather", "arguments": {"location": "Boston", "unit": "celsius"}, "kind": "weather"}
+{"query": "If something costs $440.9 and is 15% off, final price?", "tool": "calculator", "arguments": {"expression": "440.9 * (1 - 15 / 100)"}, "kind": "calc_discount"}
+{"query": "If something costs $8 and is 5% off, final price?", "tool": "calculator", "arguments": {"expression": "8 * (1 - 5 / 100)"}, "kind": "calc_discount"}
+{"query": "find 33 percent of 80,398", "tool": "calculator", "arguments": {"expression": "80398 * 33 / 100"}, "kind": "calc_pct"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "average these: 47 85 1598", "tool": "calculator", "arguments": {"expression": "(47 + 85 + 1598) / 3"}, "kind": "calc_avg"}
+{"query": "Temperature in New York today?", "tool": "get_weather", "arguments": {"location": "New York", "date": "today"}, "kind": "weather"}
+{"query": "calculate a 25 percent tip for $9", "tool": "calculator", "arguments": {"expression": "9 * 25 / 100"}, "kind": "calc_tip"}
+{"query": "What's the difference between weather and climate?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Temperature in Lisbon this weekend?", "tool": "get_weather", "arguments": {"location": "Lisbon", "date": "this weekend"}, "kind": "weather"}
+{"query": "Recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "what's √60,552", "tool": "calculator", "arguments": {"expression": "sqrt(60552)"}, "kind": "calc_sqrt"}
+{"query": "what does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 637.19-370,439", "tool": "calculator", "arguments": {"expression": "637.19 - 370439"}, "kind": "calc_sub"}
+{"query": "what's √361", "tool": "calculator", "arguments": {"expression": "sqrt(361)"}, "kind": "calc_sqrt"}
+{"query": "Temperature in Tokyo on Friday?", "tool": "get_weather", "arguments": {"location": "Tokyo", "date": "friday"}, "kind": "weather"}
+{"query": "compute 980.1 ÷ 414.71", "tool": "calculator", "arguments": {"expression": "980.1 / 414.71"}, "kind": "calc_div"}
+{"query": "compute 30 raised to 6", "tool": "calculator", "arguments": {"expression": "30 ** 6"}, "kind": "calc_pow"}
+{"query": "What's the product of 786.93 and 2,259?", "tool": "calculator", "arguments": {"expression": "786.93 * 2259"}, "kind": "calc_mul"}
+{"query": "compute 3 raised to 4", "tool": "calculator", "arguments": {"expression": "3 ** 4"}, "kind": "calc_pow"}
+{"query": "average these: 202.16 56 758894", "tool": "calculator", "arguments": {"expression": "(202.16 + 56 + 758894) / 3"}, "kind": "calc_avg"}
+{"query": "9 boxes at $454.3 per box, total cost?", "tool": "calculator", "arguments": {"expression": "9 * 454.3"}, "kind": "calc_unit_cost"}
+{"query": "How hot is it in Mumbai tomorrow?", "tool": "get_weather", "arguments": {"location": "Mumbai", "date": "tomorrow"}, "kind": "weather"}
+{"query": "average these: 7 105175 47", "tool": "calculator", "arguments": {"expression": "(7 + 105175 + 47) / 3"}, "kind": "calc_avg"}
+{"query": "average these: 634.1 348438 274999", "tool": "calculator", "arguments": {"expression": "(634.1 + 348438 + 274999) / 3"}, "kind": "calc_avg"}
+{"query": "If something costs $1,312 and is 15% off, final price?", "tool": "calculator", "arguments": {"expression": "1312 * (1 - 15 / 100)"}, "kind": "calc_discount"}
+{"query": "How hot is it in São Paulo on Monday?", "tool": "get_weather", "arguments": {"location": "São Paulo", "date": "monday"}, "kind": "weather"}
+{"query": "how hot is it in mexico city right now? (celsius please)", "tool": "get_weather", "arguments": {"location": "Mexico City", "date": "today", "unit": "celsius"}, "kind": "weather"}
+{"query": "temperature in lisbon?", "tool": "get_weather", "arguments": {"location": "Lisbon"}, "kind": "weather"}
+{"query": "what's 484118 + 33 * 9", "tool": "calculator", "arguments": {"expression": "484118 + 33 * 9"}, "kind": "calc_combo"}
+{"query": "compute 14 raised to 5", "tool": "calculator", "arguments": {"expression": "14 ** 5"}, "kind": "calc_pow"}
+{"query": "find 33 percent of 530.03", "tool": "calculator", "arguments": {"expression": "530.03 * 33 / 100"}, "kind": "calc_pct"}
+{"query": "calculate a 18 percent tip for $507,829", "tool": "calculator", "arguments": {"expression": "507829 * 18 / 100"}, "kind": "calc_tip"}
+{"query": "temperature in austin? in celsius", "tool": "get_weather", "arguments": {"location": "Austin", "unit": "celsius"}, "kind": "weather"}
+{"query": "How hot is it in Buenos Aires? in celsius", "tool": "get_weather", "arguments": {"location": "Buenos Aires", "unit": "celsius"}, "kind": "weather"}
+{"query": "is it windy in hanoi tomorrow?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "tomorrow"}, "kind": "weather"}
+{"query": "what's √78,624", "tool": "calculator", "arguments": {"expression": "sqrt(78624)"}, "kind": "calc_sqrt"}
+{"query": "what's 625.4 + 1,596 * 11", "tool": "calculator", "arguments": {"expression": "625.4 + 1596 * 11"}, "kind": "calc_combo"}
+{"query": "how hot is it in hanoi tuesday?", "tool": "get_weather", "arguments": {"location": "Hanoi", "date": "tuesday"}, "kind": "weather"}
+{"query": "calculate 3,067+171.1", "tool": "calculator", "arguments": {"expression": "3067 + 171.1"}, "kind": "calc_add"}
+{"query": "How hot is it in Nairobi on Friday?", "tool": "get_weather", "arguments": {"location": "Nairobi", "date": "friday"}, "kind": "weather"}
+{"query": "Temperature in Istanbul on Monday?", "tool": "get_weather", "arguments": {"location": "Istanbul", "date": "monday"}, "kind": "weather"}
+{"query": "compute 28 raised to 5", "tool": "calculator", "arguments": {"expression": "28 ** 5"}, "kind": "calc_pow"}
+{"query": "Is it windy in Seoul today?", "tool": "get_weather", "arguments": {"location": "Seoul", "date": "today"}, "kind": "weather"}
+{"query": "If something costs $491 and is 18% off, final price?", "tool": "calculator", "arguments": {"expression": "491 * (1 - 18 / 100)"}, "kind": "calc_discount"}
+{"query": "Temperature in Vienna?", "tool": "get_weather", "arguments": {"location": "Vienna"}, "kind": "weather"}
+{"query": "calculate a 12.5 percent tip for $286,092", "tool": "calculator", "arguments": {"expression": "286092 * 12.5 / 100"}, "kind": "calc_tip"}
+{"query": "compute 85-505290", "tool": "calculator", "arguments": {"expression": "85 - 505290"}, "kind": "calc_sub"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "12 of us owe $753631 total, per person?", "tool": "calculator", "arguments": {"expression": "753631 / 12"}, "kind": "calc_share"}
+{"query": "Is it windy in Dubai? (celsius please)", "tool": "get_weather", "arguments": {"location": "Dubai", "unit": "celsius"}, "kind": "weather"}
+{"query": "average these: 299.4 425.89 35.0", "tool": "calculator", "arguments": {"expression": "(299.4 + 425.89 + 35.0) / 3"}, "kind": "calc_avg"}
+{"query": "compute 456841 ÷ 924.74", "tool": "calculator", "arguments": {"expression": "456841 / 924.74"}, "kind": "calc_div"}
+{"query": "compute 431797-4,425", "tool": "calculator", "arguments": {"expression": "431797 - 4425"}, "kind": "calc_sub"}
+{"query": "Temperature in Cape Town on Friday?", "tool": "get_weather", "arguments": {"location": "Cape Town", "date": "friday"}, "kind": "weather"}
+{"query": "What does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "calculate 728.6+758.5", "tool": "calculator", "arguments": {"expression": "728.6 + 758.5"}, "kind": "calc_add"}
+{"query": "Is it windy in Austin right now?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today"}, "kind": "weather"}
+{"query": "12 of us owe $745,212 total, per person?", "tool": "calculator", "arguments": {"expression": "745212 / 12"}, "kind": "calc_share"}
+{"query": "Is it windy in Pune Tuesday?", "tool": "get_weather", "arguments": {"location": "Pune", "date": "tuesday"}, "kind": "weather"}
+{"query": "what does 'percent' mean?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "Give me tips for studying algebra", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "temperature in lima on friday?", "tool": "get_weather", "arguments": {"location": "Lima", "date": "friday"}, "kind": "weather"}
+{"query": "compute 21-12", "tool": "calculator", "arguments": {"expression": "21 - 12"}, "kind": "calc_sub"}
+{"query": "calculate a 20 percent tip for $176966", "tool": "calculator", "arguments": {"expression": "176966 * 20 / 100"}, "kind": "calc_tip"}
+{"query": "What causes thunderstorms?", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "recommend a good book", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "9 boxes at $548.64 per box, total cost?", "tool": "calculator", "arguments": {"expression": "9 * 548.64"}, "kind": "calc_unit_cost"}
+{"query": "How hot is it in Lisbon on Friday?", "tool": "get_weather", "arguments": {"location": "Lisbon", "date": "friday"}, "kind": "weather"}
+{"query": "Temperature in Austin tonight?", "tool": "get_weather", "arguments": {"location": "Austin", "date": "today"}, "kind": "weather"}
+{"query": "average these: 319,680 250541 46", "tool": "calculator", "arguments": {"expression": "(319680 + 250541 + 46) / 3"}, "kind": "calc_avg"}
+{"query": "what's 15 + 58 * 7", "tool": "calculator", "arguments": {"expression": "15 + 58 * 7"}, "kind": "calc_combo"}
+{"query": "Is it windy in Madrid tonight?", "tool": "get_weather", "arguments": {"location": "Madrid", "date": "today"}, "kind": "weather"}
+{"query": "Set a reminder for 5pm", "tool": "none", "arguments": {}, "kind": "none"}
+{"query": "compute 49 ÷ 365525", "tool": "calculator", "arguments": {"expression": "49 / 365525"}, "kind": "calc_div"}
+{"query": "compute 5,771-107.0", "tool": "calculator", "arguments": {"expression": "5771 - 107.0"}, "kind": "calc_sub"}
+{"query": "What's the product of 474.2 and 954755?", "tool": "calculator", "arguments": {"expression": "474.2 * 954755"}, "kind": "calc_mul"}
+{"query": "What's the product of 514.26 and 44?", "tool": "calculator", "arguments": {"expression": "514.26 * 44"}, "kind": "calc_mul"}
+{"query": "find 5 percent of 259.38", "tool": "calculator", "arguments": {"expression": "259.38 * 5 / 100"}, "kind": "calc_pct"}
+{"query": "how hot is it in pune on friday?", "tool": "get_weather", "arguments": {"location": "Pune", "date": "friday"}, "kind": "weather"}
