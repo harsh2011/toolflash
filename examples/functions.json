@@ -1,0 +1,12 @@
+[
+  {"name": "triangle_properties.get", "description": "Area and perimeter of a triangle from its three sides.",
+   "parameters": {"type": "dict", "required": ["side1", "side2", "side3"], "properties": {
+     "side1": {"type": "integer", "description": "First side."},
+     "side2": {"type": "integer", "description": "Second side."},
+     "side3": {"type": "integer", "description": "Third side."},
+     "get_area": {"type": "boolean", "description": "Return the area. Default true."}}}},
+  {"name": "weather.get", "description": "Current weather for a city.",
+   "parameters": {"type": "dict", "required": ["city"], "properties": {
+     "city": {"type": "string", "description": "City name."},
+     "unit": {"type": "string", "enum": ["celsius", "fahrenheit"], "description": "Temperature unit."}}}}
+]

@@ -1,4 +1,4 @@
-"""Fast tests for the two-tool caller (no model download)."""
+"""Fast tests: tools, data, schemas, decoding logic, BFCL scoring (no model download)."""
 
 import json
 import random
@@ -97,3 +97,145 @@ def test_training_target_matches_inference_segmentation():
         assert ids[1:-1] == [i for _, t in segs for i in tok(t, add_special_tokens=False)["input_ids"]]
         assert tok.decode(ids[1:-1]) == "".join(t for _, t in segs)
         assert ids[-1] == tok.eos_token_id
+
+
+# ---- general schemas (JSON-schema functions, e.g. BFCL) ----------------------------------------------------
+
+FN = {"name": "triangle.area", "description": "Area of a triangle.",
+      "parameters": {"type": "dict", "required": ["base", "height"], "properties": {
+          "base": {"type": "integer", "description": "Base length."},
+          "height": {"type": "float", "description": "Height."},
+          "unit": {"type": "string", "enum": ["cm", "m"]},
+          "sides": {"type": "array", "items": {"type": "integer"}},
+          "exact": {"type": "boolean"}}}}
+
+
+def test_json_schema_functions_are_normalized():
+    from tool_caller.schema import from_json_schema, is_quoted, render
+
+    t = from_json_schema(FN)
+    kinds = {p: d["kind"] for p, d in t["parameters"].items()}
+    assert kinds == {"base": "number", "height": "number", "unit": "enum", "sides": "json", "exact": "boolean"}
+    assert [p for p, d in t["parameters"].items() if d["required"]] == ["base", "height"]
+    assert is_quoted(t["parameters"]["unit"]) and not is_quoted(t["parameters"]["base"])
+    line = render(t)
+    assert line.startswith('triangle.area(base: integer, height: float, unit?: "cm"|"m", sides?: array of integer')
+    assert "\n   - base: Base length." in line  # parameter descriptions are shown for external functions
+
+
+def test_builtin_tools_render_exactly_as_before():
+    """The trained adapter saw this prompt: the generic renderer must not change it."""
+    assert render_tool("calculator") == ("calculator(expression: string): Evaluate an arithmetic expression "
+                                         "exactly.")
+
+
+def test_validate_types():
+    from tool_caller.schema import from_json_schema, validate
+
+    t = from_json_schema(FN)
+    assert validate(t, {"base": 3, "height": 2.5, "unit": "cm", "sides": [1, 2], "exact": True}) == []
+    errs = validate(t, {"base": "3", "height": 2, "unit": "km", "exact": "yes"})
+    assert "'base' must be a number" in errs and "'exact' must be true or false" in errs
+    assert any("one of" in e for e in errs)
+    assert "missing required 'height'" in validate(t, {"base": 1})
+
+
+def test_answer_segments_with_unquoted_values():
+    from tool_caller.schema import from_json_schema
+
+    t = from_json_schema(FN)
+    segs = answer_segments(t, {"base": 3, "unit": "cm", "sides": [3, 4], "height": 2.5})
+    text = "".join(x for _, x in segs)
+    assert text == '\n{"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}'
+    assert json.loads(text) == {"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}
+    # a string value's closing quote opens the next boundary; after a number there is none
+    assert boundary_text("unit", False, quoted=True, after_quoted=False) == ', "unit": "'
+    assert boundary_text(END, False, after_quoted=True) == '"}'
+
+
+def test_value_end_scanner():
+    from tool_caller.model import ValueEnd
+
+    def run(pieces):
+        e = ValueEnd()
+        for i, p in enumerate(pieces):
+            ended, part = e.feed(p)
+            if ended:
+                return i, part
+        return None
+
+    assert run(["1", "2", ".", "5", ","]) == (4, "")          # number ends at a comma
+    assert run(["[", "3", ",", " 4", "]}"]) == (4, "]")        # comma inside brackets doesn't end; `]` stays
+    assert run(['["a', ',b"', ",", "]", "}"]) == (4, "")       # commas inside strings don't count
+    assert run([" 7", "\n"]) == (1, "")                        # pretty-printed: newline after the value
+
+
+def test_answer_complete():
+    from tool_caller.model import answer_complete
+
+    assert not answer_complete('{"name": "f", "arguments": {"a": 1')
+    assert answer_complete('{"name": "f", "arguments": {"a": 1}}')
+    assert answer_complete('\n{\n  "a": [1, 2]\n}')
+    assert not answer_complete("Sure, let me")
+
+
+# ---- schema-guided decoder: branch-point choice logic (no model needed) ------------------------------------
+
+class FakeRun:
+    """Stands in for _CachedRun: returns logits from a lookup on the tokens pushed so far."""
+
+    def __init__(self, table, vocab=10):
+        self.table, self.vocab, self.seq, self.reads = table, vocab, [], 0
+
+    def push(self, ids):
+        self.seq += ids
+
+    def logits(self):
+        import torch
+
+        self.reads += 1
+        lg = torch.full((self.vocab,), -10.0)
+        for tok, val in self.table.get(tuple(self.seq), {}).items():
+            lg[tok] = val
+        return lg
+
+
+def backend(run):
+    from tool_caller.model import _CachedBackend
+
+    be = _CachedBackend.__new__(_CachedBackend)
+    be.run = run
+    return be
+
+
+def test_choose_walks_the_token_tree():
+    # options: [1, 2, 5] / [1, 2, 6] share a prefix and branch at position 2; [3] branches at position 0
+    options = [[1, 2, 5], [1, 2, 6], [3]]
+    run = FakeRun({(): {1: 2.0, 3: 0.0}, (1, 2): {5: 0.0, 6: 3.0}})
+    k, probs = backend(run).choose(options)
+    assert k == 1 and run.seq == [1, 2, 6]
+    assert run.reads == 2  # only at the two branch points; the shared token 2 needs no decision
+    assert abs(sum(probs) - 1) < 1e-6  # the three options form one distribution
+    assert probs[1] > probs[0] and probs[2] < 0.15
+
+
+def test_choose_rejects_prefix_options():
+    with pytest.raises(ValueError):
+        backend(FakeRun({})).choose([[1, 2], [1, 2, 3]])
+
+
+def test_bfcl_scoring():
+    import sys
+    from types import SimpleNamespace
+
+    sys.path.insert(0, "scripts")
+    from benchmark_bfcl import call_correct
+
+    gold = {"triangle.area": {"base": [5], "height": [2.0, 2], "unit": ["", "cm"], "name": ["New York", "NYC"]}}
+    ok = SimpleNamespace(tool="triangle.area", arguments={"base": 5, "height": 2, "name": "new york"})
+    assert call_correct(ok, gold)  # int accepted for float; optional unit omitted; strings normalized
+    assert not call_correct(SimpleNamespace(tool="triangle.area", arguments={"base": "5", "height": 2,
+                                                                                "name": "NYC"}), gold)
+    assert not call_correct(SimpleNamespace(tool="triangle.area", arguments={**ok.arguments, "extra": 1}), gold)
+    assert not call_correct(SimpleNamespace(tool="other", arguments=ok.arguments), gold)
+    assert not call_correct(SimpleNamespace(tool="triangle.area", arguments={"base": 5, "name": "NYC"}), gold)

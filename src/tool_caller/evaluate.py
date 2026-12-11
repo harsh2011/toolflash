@@ -22,10 +22,10 @@ def args_correct(ex: ToolExample, args: dict | None) -> bool:
     return norm(ex.arguments) == norm(args)
 
 
-def evaluate(tc, examples: list[ToolExample], verbose: bool = True) -> dict:
+def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = "cache+spec") -> dict:
     rows = []
     for i, ex in enumerate(examples):
-        c = tc.call(ex.query)
+        c = tc.call(ex.query, mode=mode)
         rows.append((ex, c))
         if verbose and (i + 1) % 25 == 0:
             acc = sum(e.tool == x.tool for e, x in rows) / len(rows)

@@ -33,14 +33,9 @@ TOOLS: dict[str, dict[str, Any]] = {
 
 
 def render_tool(name: str) -> str:
-    if name == NONE:
-        return "none: no tool is needed, or no tool fits the request"
-    spec = TOOLS[name]
-    params = []
-    for p, d in spec["parameters"].items():
-        typ = "|".join(f'"{e}"' for e in d["enum"]) if "enum" in d else d["type"]
-        params.append(f"{p}{'' if d['required'] else '?'}: {typ}")
-    return f"{name}({', '.join(params)}): {spec['description']}"
+    from .schema import from_builtin, render
+
+    return render(from_builtin(name))
 
 
 def validate_args(tool: str, args: Any) -> list[str]:

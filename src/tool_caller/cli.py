@@ -11,6 +11,7 @@ from pathlib import Path
 from .common import check_model_path
 
 DEFAULT_ADAPTER = "outputs/tool-caller-lora"
+MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec"]  # tool_caller.model.MODES
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -36,6 +37,7 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--limit", type=int)
     e.add_argument("--device")
     e.add_argument("--report")
+    e.add_argument("--mode", choices=MODE_CHOICES, default="cache+spec")
 
     c = sub.add_parser("call", help="Pick a tool and generate its arguments for one request")
     c.add_argument("query")
@@ -43,6 +45,10 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--execute", action="store_true",
                    help="Run the tool (calculator locally; weather calls the Open-Meteo API)")
     c.add_argument("--tokens", action="store_true", help="Show per-token probabilities of generated values")
+    c.add_argument("--mode", choices=MODE_CHOICES, default="cache+spec",
+                   help="full-json | multipass | cache | cache+spec (default) | json+spec")
+    c.add_argument("--functions", help="JSON file with a list of function schemas (OpenAI / BFCL format) to use "
+                                       "instead of the built-in tools; 'none' is added automatically")
     c.add_argument("--device")
 
     a = p.parse_args(argv)
@@ -71,7 +77,7 @@ def main(argv: list[str] | None = None) -> None:
         examples = load(a.data)
         if a.limit:
             examples = random.Random(0).sample(examples, min(a.limit, len(examples)))
-        report = evaluate(ToolCaller.load(a.model, a.device), examples)
+        report = evaluate(ToolCaller.load(a.model, a.device), examples, mode=a.mode)
         print(json.dumps(report["summary"], indent=2))
         print(f"{len(report['errors'])} errors; first few:")
         for err in report["errors"][:8]:
@@ -84,7 +90,11 @@ def main(argv: list[str] | None = None) -> None:
         from .model import ToolCaller
 
         check_model_path(p, a.model)
-        call = ToolCaller.load(a.model, a.device).call(a.query, execute_tool=a.execute)
+        tools = None
+        if a.functions:
+            fns = json.loads(Path(a.functions).read_text())
+            tools = [f.get("function", f) for f in (fns if isinstance(fns, list) else [fns])] + ["none"]
+        call = ToolCaller.load(a.model, a.device).call(a.query, tools, execute_tool=a.execute, mode=a.mode)
         d = call.to_dict(tokens=a.tokens)
         print(json.dumps(d, indent=2, ensure_ascii=False))
 

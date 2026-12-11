@@ -55,9 +55,14 @@ celsius | fahrenheit      model, scored over enum values     probability per all
 | Parameter kind | How it's decided | Guarantee |
 |---|---|---|
 | **Required** | Key is forced by code; the model can't skip it | Always present |
-| **Optional** | At each boundary, the candidates are "next optional param", …, up to the next required param, or "end". The candidate token sequences are scored in one batched pass. | Only known keys, in schema order |
+| **Optional** | At each boundary, the candidates are "next optional param", …, up to the next required param, or "end". The model decides at the token where the candidates branch. | Only known keys, in schema order |
 | **Enum** | Each allowed value is scored as a continuation | Always one of the allowed values |
-| **Free text** | Greedy generation until the model emits any token starting with `"` (like `",` or `"}`) | No quotes inside values; length capped |
+| **Boolean** | `true` vs `false` scored | Always a boolean |
+| **String** | Greedy generation until the model emits any token starting with `"` (like `",` or `"}`) | No quotes inside values; length capped |
+| **Number, array, object** | Unquoted; greedy generation until a `,` or `}` outside brackets and strings (`ValueEnd`) | Parsed with `json.loads`; an error if it doesn't parse |
+
+Tools can be the built-in ones (`tools.py`) or any JSON-schema function, such as the BFCL format:
+`schema.py` normalizes both (`from_json_schema`), renders them into the prompt, and validates arguments.
 
 **Why a quote token ends a value:** Qwen's tokenizer splits JSON at the quotes
 (`' "'` · `Paris` · `'",'`). A value's tokens don't start with `"`, and the token that closes a
@@ -94,6 +99,21 @@ The confidences tell you different things:
 - **`included_probability` / `skipped_optional` near 0.5:** unsure whether the user *specified* that
   optional parameter.
 - **`argument_confidence`:** the product of every decision after the tool choice.
+
+### Decoding modes
+
+`ToolCaller.call(..., mode=...)` (CLI: `--mode`) has five approaches:
+
+| Mode | Function decision | Parameter JSON |
+|---|---|---|
+| `full-json` | generated: the model writes `{"name": ..., "arguments": {...}}` (HF `generate`) | generated, one token per call |
+| `multipass` | scored over the tool letters | code writes the structure; each step is a fresh pass from position 0 |
+| `cache` | scored over the tool letters | same as multipass, with one cache per request and decisions where options branch |
+| `cache+spec` (default) | scored over the tool letters | same as cache; values guessed from the query and checked several tokens per call |
+| `json+spec` | scored over the tool letters | the model writes the JSON (code writes only `{`); structure guessed from the parameter format, values from the query |
+
+`multipass`, `cache` and `cache+spec` give the same function and arguments; `json+spec` gives exactly the tokens of
+plain greedy generation (in float32; see the README for bfloat16). Benchmarks and walkthroughs are in the README.
 
 ## Training (`src/tool_caller/train.py`)
 
