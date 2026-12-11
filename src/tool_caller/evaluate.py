@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import statistics
+import time
+
+import torch
+
 from .common import ece
 from .data import EVAL_ONLY_CITIES, ToolExample
 from .tools import NONE, safe_eval
@@ -23,9 +28,15 @@ def args_correct(ex: ToolExample, args: dict | None) -> bool:
 
 
 def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = "cache+spec") -> dict:
-    rows = []
+    rows, secs = [], []
+    sync = (torch.mps.synchronize if tc.device.type == "mps" else
+            torch.cuda.synchronize if tc.device.type == "cuda" else (lambda: None))
     for i, ex in enumerate(examples):
+        sync()
+        t0 = time.perf_counter()
         c = tc.call(ex.query, mode=mode)
+        sync()
+        secs.append(time.perf_counter() - t0)
         rows.append((ex, c))
         if verbose and (i + 1) % 25 == 0:
             acc = sum(e.tool == x.tool for e, x in rows) / len(rows)
@@ -50,6 +61,12 @@ def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = 
               if e.tool == "get_weather" and e.arguments.get("location") in EVAL_ONLY_CITIES]
     if unseen:
         summary["weather_unseen_city_acc"] = round(sum(full_ok[i] for i in unseen) / len(unseen), 4)
+    st = [c.stats for _, c in rows]
+    summary["median_seconds"] = round(statistics.median(secs), 4)
+    summary["mean_forward_calls"] = round(statistics.mean(x.get("forward_calls", 0) for x in st), 2)
+    summary["mean_positions"] = round(statistics.mean(x.get("positions", 0) for x in st), 1)
+    summary["drafted"] = sum(x.get("drafted", 0) for x in st)
+    summary["accepted"] = sum(x.get("accepted", 0) for x in st)
     summary["n"] = n
     errors = [{"query": e.query, "gold_tool": e.tool, "gold_args": e.arguments, "pred_tool": c.tool,
                "pred_args": c.raw_arguments, "tool_conf": round(c.tool_confidence, 3), "errors": c.errors}

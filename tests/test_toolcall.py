@@ -5,6 +5,8 @@ import random
 
 import pytest
 
+from tool_caller.models import hf_id
+
 from tool_caller.data import CALC, EVAL_ONLY_CITIES, generate
 from tool_caller.evaluate import args_correct
 from tool_caller.model import END, TOOL_ORDER, answer_segments, boundary_text, build_chat
@@ -90,14 +92,14 @@ def test_training_target_matches_inference_segmentation():
 
     from tool_caller.model import params_turn, target_ids
 
-    tok = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
+    tok = AutoTokenizer.from_pretrained(hf_id())
     for ex in generate(300, "train", seed=9):
         ids, is_target = target_ids(tok, TOOL_ORDER, ex.tool, ex.arguments)
         assert is_target[0] and ids[-1] == tok.eos_token_id and is_target[-1]
         if ex.tool == "none":
             assert len(ids) == 2
             continue
-        turn = tok(params_turn(ex.tool), add_special_tokens=False)["input_ids"]
+        turn = tok(params_turn(tok, ex.tool), add_special_tokens=False)["input_ids"]
         assert ids[1 : 1 + len(turn)] == turn and not any(is_target[1 : 1 + len(turn)])  # code-written context
         segs = answer_segments(ex.tool, ex.arguments)
         assert ids[1 + len(turn) : -1] == [i for _, t in segs for i in tok(t, add_special_tokens=False)["input_ids"]]
@@ -257,7 +259,9 @@ def test_two_stage_prompt_decision_lists_only_names_and_descriptions():
     assert "A. calc_density: Density of a substance." in listing
     assert "B. none:" in listing
     assert "mass" not in listing  # parameters are not in the decision prompt
-    turn = params_turn(fn)
+    from transformers import AutoTokenizer
+
+    turn = params_turn(AutoTokenizer.from_pretrained(hf_id()), fn)
     params = json.loads(turn.split("Parameters of calc_density:\n", 1)[1].split("\n\n")[0])
     assert params == {"mass": {"type": "integer", "required": True, "description": "Mass in kg."},
                       "unit": {"type": "string", "required": False, "enum": ["kg/m3", "g/cm3"]}}
@@ -271,3 +275,26 @@ def test_builtin_tool_definitions_are_stored_in_json():
 
     stored = json.loads((Path(T.__file__).with_name("tools.json")).read_text())
     assert set(stored) == {"calculator", "get_weather"} and stored == T.TOOLS
+
+
+@pytest.mark.parametrize("model", ["Qwen/Qwen3-0.6B", "Qwen/Qwen3.5-0.8B"])
+def test_stage_two_turn_comes_from_the_chat_template(model):
+    """The stage-2 turn is built from each tokenizer's template; for the Qwen models it is the ChatML turn."""
+    from transformers import AutoTokenizer
+
+    from tool_caller.model import PARAMS_PROMPT, params_turn
+    from tool_caller import schema
+
+    spec = schema.from_builtin("calculator")
+    msg = PARAMS_PROMPT.format(name="calculator", params=schema.params_json(spec))
+    assert params_turn(AutoTokenizer.from_pretrained(model), "calculator") == (
+        f"<|im_end|>\n<|im_start|>user\n{msg}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+
+
+def test_model_selection():
+    from tool_caller import models
+
+    assert models.hf_id("qwen3-0.6b") == "Qwen/Qwen3-0.6B"
+    assert models.hf_id("org/some-model") == "org/some-model"          # any HF id or folder passes through
+    assert models.short_name("Qwen/Qwen3.5-0.8B") == "qwen3.5-0.8b"
+    assert models.default_adapter("qwen3-0.6b") == "outputs/qwen3-0.6b-lora"

@@ -42,7 +42,7 @@ import torch
 from transformers import StoppingCriteria, StoppingCriteriaList
 
 from . import schema
-from .common import DEFAULT_BASE_MODEL, LETTERS, answer_logits, letter_token_ids, load_model
+from .common import LETTERS, answer_logits, letter_token_ids, load_model
 from .tools import NONE, TOOLS, execute, validate_args
 
 TOOL_ORDER = [*TOOLS, NONE]  # default option order at inference
@@ -88,20 +88,26 @@ def build_chat(query: str, tools: list, full_json: bool = False) -> list[dict[st
             {"role": "user", "content": f"Tools:\n{listing}\n\nRequest: {query}"}]
 
 
-def build_prompt(tok, query: str, tools: list, full_json: bool = False) -> str:
-    chat = build_chat(query, tools, full_json)
+def _template(tok, chat: list[dict], generation_prompt: bool) -> str:
     try:
-        return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=True, enable_thinking=False)
-    except TypeError:
-        return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=True)
+        return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=generation_prompt,
+                                       enable_thinking=False)
+    except TypeError:  # templates without a thinking switch
+        return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=generation_prompt)
 
 
-def params_turn(tool) -> str:
-    """Stage 2, appended right after the chosen letter: a new user turn with only that function's parameter JSON,
-    then the assistant turn in which the arguments are written. The cache of stage 1 is kept."""
+def build_prompt(tok, query: str, tools: list, full_json: bool = False) -> str:
+    return _template(tok, build_chat(query, tools, full_json), True)
+
+
+def params_turn(tok, tool) -> str:
+    """Stage 2, appended right after the chosen letter: end of the assistant turn, a new user turn with only that
+    function's parameter JSON, then the start of the assistant turn in which the arguments are written. Built from
+    the tokenizer's own chat template (works for any chat model). The cache of stage 1 is kept."""
     spec = schema.normalize(tool)
     msg = PARAMS_PROMPT.format(name=spec["name"], params=schema.params_json(spec))
-    return f"<|im_end|>\n<|im_start|>user\n{msg}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    end_of_turn = _template(tok, [{"role": "user", "content": "\x00"}], False).split("\x00", 1)[1]
+    return end_of_turn + _template(tok, [{"role": "user", "content": msg}], True)
 
 
 def boundary_text(param: str, first: bool, quoted: bool = True, after_quoted: bool = True) -> str:
@@ -143,7 +149,7 @@ def target_ids(tok, tools: list, tool, args: dict) -> tuple[list[int], list[bool
     ids, is_target = [letter_token_ids(tok)[names.index(spec["name"])]], [True]
     if spec["name"] == NONE:
         return ids + [tok.eos_token_id], is_target + [True]
-    turn = encode(tok, params_turn(spec))
+    turn = encode(tok, params_turn(tok, spec))
     ids, is_target = ids + turn, is_target + [False] * len(turn)
     for _, text in answer_segments(spec, args):
         seg = encode(tok, text)
@@ -351,7 +357,7 @@ class ToolCaller:
         self._seen: Counter = Counter()
 
     @classmethod
-    def load(cls, path: str | Path = DEFAULT_BASE_MODEL, device: str | None = None) -> "ToolCaller":
+    def load(cls, path: str | Path | None = None, device: str | None = None) -> "ToolCaller":
         return cls(*load_model(path, device))
 
     @property
@@ -470,7 +476,7 @@ class ToolCaller:
         be.tool = spec
         be.push([self.letter_ids[specs.index(spec)]])
         if tool != NONE:  # stage 2: only the chosen function's parameter JSON is added to the context
-            be.push(encode(self.tok, params_turn(spec)))
+            be.push(encode(self.tok, params_turn(self.tok, spec)))
         if tool == NONE:
             call.stats = be.stats()
             return call
@@ -641,7 +647,7 @@ class ToolCaller:
         run.push([self.letter_ids[specs.index(tool)]])
         gen, toks, logp = [], [], 0.0
         if name != NONE:
-            run.push(encode(self.tok, params_turn(tool)))  # stage 2: only this function's parameter JSON
+            run.push(encode(self.tok, params_turn(self.tok, tool)))  # stage 2: only this function's parameter JSON
             # code writes only the opening `{"` (the answer is a JSON object with string keys; for a tool without
             # parameters just `{`); the model writes the rest: keys, values, separators, the closing brace
             gen = encode(self.tok, '{"' if tool["parameters"] else "{")

@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tool_caller.models import default_adapter
 import torch
 
 from tool_caller import schema
@@ -214,9 +216,9 @@ def test_verify_with_immediate_rejection_keeps_nothing():
 
 # ---- exactness on real models (float32) ---------------------------------------------------------------------
 
-ADAPTER = Path("outputs/toolcall-smoke")
+ADAPTER = Path(default_adapter())
 needs_adapter = pytest.mark.skipif(not (ADAPTER / "adapter_config.json").exists(),
-                                   reason="needs a trained adapter at outputs/toolcall-smoke")
+                                   reason=f"needs a trained adapter at {ADAPTER}")
 QUERIES = ["gonna be chilly in Reykjavik on sunday?", "What is 17.5% of 2,340?",
            "temperature in Oslo tomorrow in fahrenheit", "Split $84.60 between 3 people",
            "Find the mean of 1,204, 88.5, 9,310", "Is it windy in São Paulo this weekend?", "hi there"]
@@ -270,7 +272,7 @@ def test_real_rollback_leaves_cache_as_if_guess_was_never_fed(tc_fp32):
 
     tc = tc_fp32
     prompt = encode(tc.tok, build_prompt(tc.tok, "gonna be chilly in Reykjavik on sunday?", TOOL_ORDER))
-    opening = (prompt + [tc.letter_ids[1]] + encode(tc.tok, params_turn("get_weather"))
+    opening = (prompt + [tc.letter_ids[1]] + encode(tc.tok, params_turn(tc.tok, "get_weather"))
                + encode(tc.tok, '{"location": "'))
     re_, *good = encode(tc.tok, "Reykjavik")  # Re | yk, jav, ik
 

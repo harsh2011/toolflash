@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from tool_caller.models import default_adapter, default_base
+
 pytestmark = pytest.mark.model
 
 # A BFCL-style function set with numbers, arrays, booleans and enums.
@@ -33,7 +35,7 @@ QUERIES = ["What are the area and perimeter of a triangle with sides 3, 4 and 5?
 def base_fp32():
     from tool_caller.model import ToolCaller
 
-    tc = ToolCaller.load("Qwen/Qwen3.5-0.8B")
+    tc = ToolCaller.load(default_base())
     tc.model = tc.model.float()  # exact comparisons between decoders
     return tc
 
@@ -77,9 +79,9 @@ def test_json_spec_is_exact_on_the_base_model(base_fp32):
 def test_all_decoders_agree_on_the_trained_adapter():
     from tool_caller.model import ToolCaller
 
-    adapter = Path("outputs/toolcall-smoke")
+    adapter = Path(default_adapter())
     if not (adapter / "adapter_config.json").exists():
-        pytest.skip("needs a trained adapter at outputs/toolcall-smoke")
+        pytest.skip(f"needs a trained adapter at {adapter}")
     tc = ToolCaller.load(str(adapter))
     tc.model = tc.model.float()
     for q in ["gonna be chilly in Reykjavik on sunday?", "What is 17.5% of 2,340?",

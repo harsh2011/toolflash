@@ -12,12 +12,8 @@ import torch
 import yaml
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-DEFAULT_BASE_MODEL = "Qwen/Qwen3.5-0.8B"
-LORA_TARGETS = [
-    "q_proj", "k_proj", "v_proj", "o_proj",      # full-attention layers
-    "in_proj_qkv", "in_proj_z", "out_proj",      # Gated DeltaNet (linear-attention) layers
-    "gate_proj", "up_proj", "down_proj",         # MLP
-]
+from . import models
+
 LETTERS = string.ascii_uppercase  # tool options are lettered A, B, C, ...
 
 
@@ -41,8 +37,10 @@ def pick_dtype(device: torch.device) -> torch.dtype:
     return torch.float32
 
 
-def load_base(model_name: str = DEFAULT_BASE_MODEL, device: str | None = None):
+def load_base(model_name: str | None = None, device: str | None = None):
+    """Base model by short name (see models.py), Hugging Face id or local folder."""
     dev = pick_device(device)
+    model_name = models.hf_id(model_name)
     tok = AutoTokenizer.from_pretrained(model_name)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
@@ -52,8 +50,9 @@ def load_base(model_name: str = DEFAULT_BASE_MODEL, device: str | None = None):
     return model, tok
 
 
-def load_model(path: str | Path = DEFAULT_BASE_MODEL, device: str | None = None, base_model: str | None = None):
-    """Load a base model id/dir, or a LoRA adapter dir (merged into its base for fast inference)."""
+def load_model(path: str | Path | None = None, device: str | None = None, base_model: str | None = None):
+    """Load a base model (short name, id or dir), or a LoRA adapter dir (merged into its base for fast inference)."""
+    path = path or models.default_base()
     p = Path(path)
     if (p / "adapter_config.json").exists():
         from peft import PeftModel
@@ -73,7 +72,7 @@ def check_model_path(parser: argparse.ArgumentParser, model: str) -> None:
         hint = f" Trained models found: {', '.join(others)} (pass one with --model)." if others else ""
         parser.error(f"model folder '{model}' does not exist. Train it first with "
                      f"`tool-caller train --config configs/train.yaml`, or pass --model "
-                     f"Qwen/Qwen3.5-0.8B for the untrained base model.{hint}")
+                     f"{models.default_base()} for the untrained base model.{hint}")
 
 
 # ---- tensors ------------------------------------------------------------------------------------------
@@ -101,7 +100,7 @@ def answer_logits(model, input_ids: torch.Tensor, attention_mask: torch.Tensor) 
 
 
 def letter_token_ids(tokenizer) -> list[int]:
-    """Token id of each letter A-Z (each must be a single token, true for the Qwen tokenizer)."""
+    """Token id of each letter A-Z (each must be a single token, true for the Qwen tokenizers)."""
     ids = []
     for c in LETTERS:
         toks = tokenizer(c, add_special_tokens=False)["input_ids"]
@@ -115,10 +114,10 @@ def letter_token_ids(tokenizer) -> list[int]:
 
 @dataclass
 class TrainConfig:
-    base_model: str = DEFAULT_BASE_MODEL
+    base_model: str = ""       # short name (models.py), HF id or folder; "" = models.default_base()
     train_path: str = "data/train.jsonl"
     eval_path: str = "data/eval.jsonl"
-    output_dir: str = "outputs/tool-caller-lora"
+    output_dir: str = ""       # "" = outputs/<base short name>-lora
     device: str = "auto"
     seed: int = 42
     epochs: int = 2
@@ -131,7 +130,7 @@ class TrainConfig:
     lora_r: int = 16
     lora_alpha: int = 32
     lora_dropout: float = 0.05
-    lora_targets: list[str] = field(default_factory=lambda: list(LORA_TARGETS))
+    lora_targets: list[str] = field(default_factory=list)  # empty = models.lora_targets() (registry or auto)
     eval_limit: int = 100
     log_every: int = 10
 
@@ -139,7 +138,10 @@ class TrainConfig:
     def from_yaml(cls, path: str | Path, **overrides) -> "TrainConfig":
         data = yaml.safe_load(Path(path).read_text()) or {}
         data.update({k: v for k, v in overrides.items() if v is not None})
-        return cls(**data)
+        cfg = cls(**data)
+        cfg.base_model = cfg.base_model or models.default_base()
+        cfg.output_dir = cfg.output_dir or models.default_adapter(cfg.base_model)
+        return cfg
 
 
 # ---- metrics ------------------------------------------------------------------------------------------

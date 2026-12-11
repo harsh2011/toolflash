@@ -18,7 +18,9 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
+from . import models
 from .common import TrainConfig, load_base, pad_batch
+from .models import lora_targets
 from .data import ToolExample, load
 from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
 
@@ -67,10 +69,12 @@ def train(cfg: TrainConfig) -> Path:
         eval_ex = random.Random(0).sample(eval_ex, min(cfg.eval_limit, len(eval_ex)))
 
     model, tok = load_base(cfg.base_model, cfg.device)
+    targets = cfg.lora_targets or lora_targets(model, cfg.base_model)
+    print(f"base model {models.hf_id(cfg.base_model)}, LoRA on {targets}", flush=True)
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(r=cfg.lora_r, lora_alpha=cfg.lora_alpha, lora_dropout=cfg.lora_dropout,
-                                             target_modules=cfg.lora_targets, task_type="CAUSAL_LM"))
+                                             target_modules=targets, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
     dev = next(model.parameters()).device
 

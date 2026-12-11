@@ -8,9 +8,9 @@ import random
 from collections import Counter
 from pathlib import Path
 
+from . import models
 from .common import check_model_path
 
-DEFAULT_ADAPTER = "outputs/tool-caller-lora"
 MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec"]  # tool_caller.model.MODES
 
 
@@ -26,13 +26,15 @@ def main(argv: list[str] | None = None) -> None:
 
     t = sub.add_parser("train", help="LoRA fine-tune")
     t.add_argument("--config", default="configs/train.yaml")
-    t.add_argument("--output-dir")
+    t.add_argument("--base-model", help=f"short name ({', '.join(models.BASE_MODELS)}), HF id or folder; "
+                                        f"default: config, else $TOOL_CALLER_BASE, else {models.DEFAULT_BASE}")
+    t.add_argument("--output-dir", help="default: outputs/<base short name>-lora")
     t.add_argument("--epochs", type=int)
     t.add_argument("--max-train-examples", type=int)
     t.add_argument("--device")
 
     e = sub.add_parser("eval", help="Evaluate tool choice + arguments")
-    e.add_argument("--model", default=DEFAULT_ADAPTER)
+    e.add_argument("--model", help="adapter folder, base short name or HF id; default: the default base's adapter")
     e.add_argument("--data", default="data/eval.jsonl")
     e.add_argument("--limit", type=int)
     e.add_argument("--device")
@@ -41,7 +43,7 @@ def main(argv: list[str] | None = None) -> None:
 
     c = sub.add_parser("call", help="Pick a tool and generate its arguments for one request")
     c.add_argument("query")
-    c.add_argument("--model", default=DEFAULT_ADAPTER)
+    c.add_argument("--model", help="adapter folder, base short name or HF id; default: the default base's adapter")
     c.add_argument("--execute", action="store_true",
                    help="Run the tool (calculator locally; weather calls the Open-Meteo API)")
     c.add_argument("--tokens", action="store_true", help="Show per-token probabilities of generated values")
@@ -52,6 +54,8 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--device")
 
     a = p.parse_args(argv)
+    if getattr(a, "model", "x") is None:
+        a.model = models.default_adapter()
 
     if a.cmd == "build-data":
         from .data import generate, save
@@ -65,8 +69,8 @@ def main(argv: list[str] | None = None) -> None:
         from .common import TrainConfig
         from .train import train
 
-        train(TrainConfig.from_yaml(a.config, output_dir=a.output_dir, epochs=a.epochs, device=a.device,
-                                    max_train_examples=a.max_train_examples))
+        train(TrainConfig.from_yaml(a.config, base_model=a.base_model, output_dir=a.output_dir, epochs=a.epochs,
+                                    device=a.device, max_train_examples=a.max_train_examples))
 
     elif a.cmd == "eval":
         from .data import load

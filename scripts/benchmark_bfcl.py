@@ -12,7 +12,8 @@ left out where the gold answer allows it.
 
 Run:  uv run python scripts/benchmark_bfcl.py --quick-check     # 20 + 20 requests, ~3 min
       uv run python scripts/benchmark_bfcl.py                   # all 440 requests, ~25 min
-      options: [--model Qwen/Qwen3.5-0.8B] [--limit N] [--modes ...] [--dtype ...]
+      options: [--model qwen3-0.6b | qwen3.5-0.8b | <HF id> | outputs/<base>-lora] [--limit N] [--modes ...]
+               [--dtype ...]; results in outputs/bfcl/<model>/
 Writes outputs/bfcl/results.json and prints the summary tables.
 """
 
@@ -28,6 +29,7 @@ from pathlib import Path
 
 import torch
 
+from tool_caller import models
 from tool_caller.model import MODES, ToolCaller
 from tool_caller.tools import NONE
 
@@ -49,6 +51,12 @@ def download() -> None:
 
 def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def sample(exs: list[dict], limit: int) -> list[dict]:
+    """Fixed sample of `limit` requests per category (the quick check uses limit=20)."""
+    rng = random.Random(0)
+    return [e for c in ("multiple", "irrelevance") for e in rng.sample([x for x in exs if x["category"] == c], limit)]
 
 
 def load_examples() -> list[dict]:
@@ -117,26 +125,27 @@ def sync(tc):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="Qwen/Qwen3.5-0.8B")
+    ap.add_argument("--model", default=None,
+                    help=f"base short name ({', '.join(models.BASE_MODELS)}), HF id, or adapter folder; "
+                         f"default: $TOOL_CALLER_BASE, else {models.DEFAULT_BASE}")
     ap.add_argument("--limit", type=int, default=0, help="requests per category (0 = all)")
     ap.add_argument("--quick-check", action="store_true",
                     help="quick check: a fixed sample of 20 requests per category (40 total, ~3 min on a Mac), "
-                         "saved to outputs/bfcl/quick_check.json")
+                         "saved to outputs/bfcl/<model>/quick_check.json")
     ap.add_argument("--modes", nargs="+", default=MODES)
-    ap.add_argument("--out", default="outputs/bfcl/results.json")
+    ap.add_argument("--out", help="default: outputs/bfcl/<model>/results.json (quick_check.json with --quick-check)")
     ap.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"],
                     help="float32 makes the speculative modes token-for-token exact (bfloat16 rounding can flip "
                          "uncertain tokens of an untrained model)")
     a = ap.parse_args()
+    a.model = a.model or models.default_base()
     if a.quick_check:
         a.limit = a.limit or 20
-        if a.out == "outputs/bfcl/results.json":
-            a.out = "outputs/bfcl/quick_check.json"
+    a.out = a.out or f"outputs/bfcl/{models.short_name(a.model)}/{'quick_check' if a.quick_check else 'results'}.json"
 
     exs = load_examples()
     if a.limit:
-        rng = random.Random(0)
-        exs = [e for c in ("multiple", "irrelevance") for e in rng.sample([x for x in exs if x["category"] == c], a.limit)]
+        exs = sample(exs, a.limit)
     tc = ToolCaller.load(a.model)
     if a.dtype == "float32":
         tc.model = tc.model.float()
