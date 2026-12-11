@@ -41,7 +41,7 @@ adds the empty `<think>` block); see `build_prompt()` and `params_turn()` in `sr
 
 ### Stage 1: decision prompt
 
-Exact text for the density example (129 tokens; quick-check requests: median 110, from 86 to 175):
+Exact text for the density example (129 tokens; quick-check requests: median 110.5, from 86 to 175):
 
 ```
 <|im_start|>system
@@ -127,7 +127,7 @@ Request: What is the density of a substance with a mass of 45 kg and a volume of
 |---|---|---|
 | What the model reads | every function's full signature + descriptions | stage 1: names + descriptions; stage 2: one function's parameters |
 | Density example | 270 tokens | 129 (decision) + 125 (parameters) |
-| Quick-check median | 216 tokens | 110 (decision) + 132 (parameters, only if a function is chosen) |
+| Quick-check median | 216 tokens | 110.5 (decision) + 132 (parameters, only if a function is chosen) |
 
 The decision pass reads half as many tokens. The total is about the same when a function is chosen, because its
 parameter JSON (with `required` and descriptions) is wordier than the one-line signature it replaces.
@@ -139,7 +139,7 @@ parameter JSON (with `required` and descriptions) is wordier than the one-line s
 No fine-tuning, float32, Apple MPS, about 2.5 minutes. Results in `outputs/bfcl/quick_check.json`; last run
 2026-12-11, two-stage prompt. The full run (without `--quick-check`, 440 requests) takes about 25 minutes.
 
-| Mode | Right function (multiple) | Fully correct call (multiple) | Valid output | Declines correctly (irrelevance) | Time per request (median) | Model calls | Positions | Guessed tokens accepted |
+| Mode | Right function (multiple) | Fully correct call (multiple) | Valid output (multiple) | Declines correctly (irrelevance) | Time per request (median) | Model calls | Positions | Guessed tokens accepted |
 |---|---|---|---|---|---|---|---|---|
 | `full-json` | **85%** | **70%** | 95% | **65%** | 1.147 s | 27.7 | 290 | – |
 | `multipass` | **85%** | **70%** | 100% | 5% | 0.879 s | 9.3 | 957 | – |
@@ -147,7 +147,8 @@ No fine-tuning, float32, Apple MPS, about 2.5 minutes. Results in `outputs/bfcl/
 | `cache+spec` | **85%** | **70%** | 100% | 5% | **0.429 s** | 6.9 | 271 | 71 / 242 (29%) |
 | `json+spec` | **85%** | **70%** | 100% | 5% | 0.453 s | 8.2 | 282 | 474 / 683 (69%) |
 
-*Positions* = token positions processed by the model per request; *valid* = parsed and schema-valid.
+*Positions* = token positions processed by the model per request; *valid* = parsed and schema-valid, counted
+over the `multiple` requests (in `irrelevance` the right answer has no arguments).
 
 Per category (median time / mean model calls per request):
 
@@ -168,7 +169,7 @@ Same 40 requests, untrained model:
 | Right function (multiple), approaches 2–5 | 60% | **85%** |
 | Fully correct call (multiple) | 45% | **70%** |
 | Declines correctly (irrelevance) | 0% | 5% |
-| Valid output, `json+spec` | 80% | **100%** |
+| Valid output (multiple), `json+spec` | 80% | **100%** |
 | `cache`: time / calls | 0.502 s / 11.1 | **0.436 s / 8.7** |
 | `multipass`: time / positions | 0.943 s / 1,113 | **0.879 s / 957** |
 
