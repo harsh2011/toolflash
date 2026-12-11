@@ -149,6 +149,7 @@ def main():
     for n, e in enumerate(exs):
         tools = e["functions"] + [NONE]
         for m in a.modes:
+            tc.reset_prefix_cache()  # every BFCL request has its own functions: no mode may reuse another's prompt
             sync(tc)
             t0 = time.perf_counter()
             c = tc.call(e["query"], tools, mode=m)

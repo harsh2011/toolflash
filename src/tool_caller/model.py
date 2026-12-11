@@ -57,10 +57,14 @@ MIN_DRAFT_TOKENS = 2  # shorter guesses are not checked (a check call costs more
 MAX_DRAFT_WORDS = 2  # a guess continues the current word (or adds the next one), not the rest of the sentence
 _WORD = r"[ \t]?[\w.'-]+"  # a word or number, with its leading space
 
+# Two-stage prompt (multipass, cache, cache+spec, json+spec):
+#   1. decision: functions listed by name and description only; the letter is scored in one forward pass
+#   2. parameters: a new turn with only the chosen function's parameter JSON; the model writes the values
 SYSTEM_PROMPT = (
-    "You are a tool-calling model. Pick the tool for the user's request by writing its letter. "
-    "If that tool takes arguments, write them on the next line as one JSON object. Write nothing else."
+    "You are a tool-calling model. Pick the tool for the user's request by writing its letter. Write nothing else."
 )
+PARAMS_PROMPT = ("Parameters of {name}:\n{params}\n\n"
+                 "Write its arguments for the request as one JSON object: {{<parameter>: <value>, ...}}.")
 
 
 FULL_JSON_PROMPT = (
@@ -73,13 +77,13 @@ FULL_JSON_PROMPT = (
 # ---- prompt and segmentation (shared by training and inference) ---------------------------------------
 
 def build_chat(query: str, tools: list, full_json: bool = False) -> list[dict[str, str]]:
-    """Tools listed with letters (the function decision is a letter); `full_json` lists them by name instead and
-    asks for {"name": ..., "arguments": ...}."""
+    """Decision prompt: tools listed with letters, name and description only (the function decision is a letter).
+    `full_json`: tools listed by name with their full parameter signatures, asking for {"name", "arguments"}."""
     specs = schema.normalize_all(tools)
     if full_json:
         listing = "\n".join(f"- {schema.render(t)}" for t in specs)
     else:
-        listing = "\n".join(f"{LETTERS[i]}. {schema.render(t)}" for i, t in enumerate(specs))
+        listing = "\n".join(f"{LETTERS[i]}. {schema.brief(t)}" for i, t in enumerate(specs))
     return [{"role": "system", "content": FULL_JSON_PROMPT if full_json else SYSTEM_PROMPT},
             {"role": "user", "content": f"Tools:\n{listing}\n\nRequest: {query}"}]
 
@@ -92,17 +96,25 @@ def build_prompt(tok, query: str, tools: list, full_json: bool = False) -> str:
         return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=True)
 
 
+def params_turn(tool) -> str:
+    """Stage 2, appended right after the chosen letter: a new user turn with only that function's parameter JSON,
+    then the assistant turn in which the arguments are written. The cache of stage 1 is kept."""
+    spec = schema.normalize(tool)
+    msg = PARAMS_PROMPT.format(name=spec["name"], params=schema.params_json(spec))
+    return f"<|im_end|>\n<|im_start|>user\n{msg}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+
+
 def boundary_text(param: str, first: bool, quoted: bool = True, after_quoted: bool = True) -> str:
     """Code-written text that opens `param` (or closes the object when param is END).
 
     `quoted`: the new value is a string, so the opening quote is written too.
     `after_quoted`: the previous value was a string whose closing quote the model signalled but which was not
-    fed, so this text starts with it. For string parameters: `\\n{"p": "`, `", "p": "`, `"}`.
+    fed, so this text starts with it. For string parameters: `{"p": "`, `", "p": "`, `"}`.
     """
     close = '"' if after_quoted and not first else ""
     if param == END:
-        return "\n{}" if first else close + "}"
-    return ('\n{"' if first else close + ', "') + param + '": ' + ('"' if quoted else "")
+        return "{}" if first else close + "}"
+    return ('{"' if first else close + ', "') + param + '": ' + ('"' if quoted else "")
 
 
 def answer_segments(tool, args: dict) -> list[tuple[str, str]]:
@@ -123,13 +135,20 @@ def encode(tok, text: str) -> list[int]:
     return tok(text, add_special_tokens=False)["input_ids"]
 
 
-def target_ids(tok, tools: list, tool, args: dict) -> list[int]:
-    """Training target: letter, then each segment tokenized on its own, then end-of-turn."""
+def target_ids(tok, tools: list, tool, args: dict) -> tuple[list[int], list[bool]]:
+    """Training sequence after the decision prompt, and which tokens are targets: the letter (target), the
+    parameter turn (prompt, written by code), each answer segment tokenized on its own (targets), end-of-turn."""
+    spec = schema.normalize(tool)
     names = [schema.normalize(t)["name"] for t in tools]
-    ids = [letter_token_ids(tok)[names.index(schema.normalize(tool)["name"])]]
-    for _, text in answer_segments(tool, args):
-        ids += encode(tok, text)
-    return ids + [tok.eos_token_id]
+    ids, is_target = [letter_token_ids(tok)[names.index(spec["name"])]], [True]
+    if spec["name"] == NONE:
+        return ids + [tok.eos_token_id], is_target + [True]
+    turn = encode(tok, params_turn(spec))
+    ids, is_target = ids + turn, is_target + [False] * len(turn)
+    for _, text in answer_segments(spec, args):
+        seg = encode(tok, text)
+        ids, is_target = ids + seg, is_target + [True] * len(seg)
+    return ids + [tok.eos_token_id], is_target + [True]
 
 
 def answer_complete(text: str) -> bool:
@@ -374,6 +393,11 @@ class ToolCaller:
         p = torch.softmax(logits[torch.tensor(allowed, device=logits.device)], dim=-1).tolist()
         return {t["name"]: round(x, 6) for t, x in zip(specs, p)}
 
+    def reset_prefix_cache(self) -> None:
+        """Forget cached prompt prefixes and which tool sets were seen (each benchmark call starts cold)."""
+        self._prefixes.clear()
+        self._seen.clear()
+
     def _start(self, query: str, specs: list[dict]) -> tuple[_CachedRun, int]:
         """A run with the prompt queued. The fixed part of the prompt (everything up to "Request:") is cached
         once a tool set is seen a second time, and later requests start from a copy of that cache."""
@@ -445,6 +469,8 @@ class ToolCaller:
         call = ToolCall(tool=tool, tool_probabilities=tool_p, arguments={})
         be.tool = spec
         be.push([self.letter_ids[specs.index(spec)]])
+        if tool != NONE:  # stage 2: only the chosen function's parameter JSON is added to the context
+            be.push(encode(self.tok, params_turn(spec)))
         if tool == NONE:
             call.stats = be.stats()
             return call
@@ -615,9 +641,10 @@ class ToolCaller:
         run.push([self.letter_ids[specs.index(tool)]])
         gen, toks, logp = [], [], 0.0
         if name != NONE:
+            run.push(encode(self.tok, params_turn(tool)))  # stage 2: only this function's parameter JSON
             # code writes only the opening `{"` (the answer is a JSON object with string keys; for a tool without
             # parameters just `{`); the model writes the rest: keys, values, separators, the closing brace
-            gen = encode(self.tok, '\n{"' if tool["parameters"] else "\n{")
+            gen = encode(self.tok, '{"' if tool["parameters"] else "{")
             run.push(gen)
             n_open = len(gen)
             eos, sources = self.tok.eos_token_id, self._draft_sources(query, tool)

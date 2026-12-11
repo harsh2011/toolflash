@@ -16,22 +16,27 @@ prompt ──► Qwen ──► token 1:   "A"                        → calcul
                                             └─ model ─┘                  model writes only the value
 ```
 
-## The prompt and the training target
+## The prompt and the training target (two stages)
 
 ```
 [system]    You are a tool-calling model. Pick the tool for the user's request by writing its letter.
-            If that tool takes arguments, write them on the next line as one JSON object. Write nothing else.
-[user]      Tools:
-            A. calculator(expression: string): Evaluate an arithmetic expression exactly.
-            B. get_weather(location: string, date?: string, unit?: "celsius"|"fahrenheit"): Get the ...
+            Write nothing else.
+[user]      Tools:                                                ← stage 1: names + descriptions only
+            A. calculator: Evaluate an arithmetic expression exactly.
+            B. get_weather: Get the current weather or forecast for a city.
             C. none: no tool is needed, or no tool fits the request
 
             Request: What is 17.5% of 2,340?
-[assistant] A
-            {"expression": "2340 * 17.5 / 100"}<|im_end|>        ← this is what we train on
+[assistant] A                                                     ← target (decision, one forward pass)
+[user]      Parameters of calculator:                             ← stage 2: code adds only the chosen
+            {"expression": {"type": "string", "required": true,      function's parameter JSON (tools.json)
+                            "description": "Python-style arithmetic ..."}}
+
+            Write its arguments for the request as one JSON object: {<parameter>: <value>, ...}.
+[assistant] {"expression": "2340 * 17.5 / 100"}<|im_end|>         ← target (arguments)
 ```
 
-For `none`, the target is just the letter followed by `<|im_end|>`.
+The stage-2 turn is written by code (context, not a training target). For `none`, the target is just the letter followed by `<|im_end|>`.
 
 ## Schema-guided decoding: the model only produces values (`src/tool_caller/model.py`)
 
@@ -62,7 +67,7 @@ celsius | fahrenheit      model, scored over enum values     probability per all
 | **Number, array, object** | Unquoted; greedy generation until a `,` or `}` outside brackets and strings (`ValueEnd`) | Parsed with `json.loads`; an error if it doesn't parse |
 
 Tools can be the built-in ones (`tools.py`) or any JSON-schema function, such as the BFCL format:
-`schema.py` normalizes both (`from_json_schema`), renders them into the prompt, and validates arguments.
+`schema.py` normalizes both (`from_json_schema`), renders the decision line and the parameter JSON, and validates arguments.
 
 **Why a quote token ends a value:** Qwen's tokenizer splits JSON at the quotes
 (`' "'` · `Paris` · `'",'`). A value's tokens don't start with `"`, and the token that closes a

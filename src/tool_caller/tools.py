@@ -8,28 +8,13 @@ import math
 import operator
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 NONE = "none"  # "no tool fits": the model must be able to decline
 
-TOOLS: dict[str, dict[str, Any]] = {
-    "calculator": {
-        "description": "Evaluate an arithmetic expression exactly.",
-        "parameters": {
-            "expression": {"type": "string", "required": True,
-                           "description": "Python-style arithmetic using numbers, + - * / ** ( ), sqrt()"},
-        },
-    },
-    "get_weather": {
-        "description": "Get the current weather or forecast for a city.",
-        "parameters": {
-            "location": {"type": "string", "required": True, "description": "City name"},
-            "date": {"type": "string", "required": False,
-                     "description": "today, tomorrow, a weekday, or 'this weekend' (default: today)"},
-            "unit": {"type": "string", "required": False, "enum": ["celsius", "fahrenheit"]},
-        },
-    },
-}
+# Tool definitions live in tools.json (same place for every tool the model can call).
+TOOLS: dict[str, dict[str, Any]] = json.loads((Path(__file__).with_name("tools.json")).read_text())
 
 
 def render_tool(name: str) -> str:

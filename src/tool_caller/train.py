@@ -1,6 +1,8 @@
 """LoRA fine-tuning of the two-tool caller.
 
-Loss = cross-entropy over the answer tokens: the tool letter, then the JSON arguments, then end-of-turn.
+Two-stage format: decision prompt (functions by name + description) -> letter; then a code-written turn with
+only the chosen function's parameter JSON -> the arguments. Loss = cross-entropy over the letter, the argument
+values/keys and end-of-turn; the code-written parameter turn is context, not a target.
 Tool order in the prompt is reshuffled every epoch, so the letter must be read, not memorised.
 """
 
@@ -21,28 +23,31 @@ from .data import ToolExample, load
 from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
 
 
-def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], int]:
-    """(prompt + answer ids, index where the answer starts)."""
+def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], list[int]]:
+    """(full sequence ids, positions of target tokens; the first one is the tool letter)."""
     tools = list(TOOL_ORDER)
     rng.shuffle(tools)
     prompt = tok(build_prompt(tok, ex.query, tools), add_special_tokens=False)["input_ids"]
-    return prompt + target_ids(tok, tools, ex.tool, ex.arguments), len(prompt)
+    ans, is_target = target_ids(tok, tools, ex.tool, ex.arguments)
+    return prompt + ans, [len(prompt) + i for i, t in enumerate(is_target) if t]
 
 
-def answer_loss(model, ids: torch.Tensor, mask: torch.Tensor, starts: list[int], ends: list[int]):
-    """Mean CE over answer tokens. Hidden states are computed for the full sequence, but the LM head
-    (248k vocab) runs only at positions that predict answer tokens. Also returns first-token (tool) accuracy."""
+def answer_loss(model, ids: torch.Tensor, mask: torch.Tensor, targets_pos: list[list[int]]):
+    """Mean CE over target tokens. Hidden states are computed for the full sequence, but the LM head
+    (248k vocab) runs only at positions that predict targets. Also returns first-token (tool) accuracy."""
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     hidden = base.model(input_ids=ids, attention_mask=mask).last_hidden_state
-    rows, pos = [], []
-    for b, (s, e) in enumerate(zip(starts, ends)):
-        rows += [b] * (e - s)
-        pos += list(range(s - 1, e - 1))  # position t predicts token t+1
+    rows, pos, first, n = [], [], [], 0
+    for b, tp in enumerate(targets_pos):
+        first.append(n)
+        rows += [b] * len(tp)
+        pos += [t - 1 for t in tp]  # position t-1 predicts token t
+        n += len(tp)
     rows_t, pos_t = torch.tensor(rows, device=ids.device), torch.tensor(pos, device=ids.device)
     logits = base.lm_head(hidden[rows_t, pos_t]).float()
     targets = ids[rows_t, pos_t + 1]
     loss = F.cross_entropy(logits, targets)
-    first = torch.tensor([sum(e - s for s, e in zip(starts[:b], ends[:b])) for b in range(len(starts))], device=ids.device)
+    first = torch.tensor(first, device=ids.device)
     tool_correct = (logits[first].argmax(-1) == targets[first]).sum().item()
     return loss, tool_correct
 
@@ -90,7 +95,7 @@ def train(cfg: TrainConfig) -> Path:
         for bi, idx in enumerate(batches):
             seqs = [feats[i][0] for i in idx]
             ids, mask = pad_batch(seqs, tok.pad_token_id)
-            loss, correct = answer_loss(model, ids.to(dev), mask.to(dev), [feats[i][1] for i in idx], [len(s) for s in seqs])
+            loss, correct = answer_loss(model, ids.to(dev), mask.to(dev), [feats[i][1] for i in idx])
             (loss / cfg.grad_accum).backward()
             run_loss += loss.item(); run_n += 1; run_correct += correct; run_seen += len(idx)
             if (bi + 1) % cfg.grad_accum == 0 or bi + 1 == len(batches):

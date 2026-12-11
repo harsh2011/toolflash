@@ -141,30 +141,30 @@ def json_draft(tc, text: str, tool=WEATHER, sources=()):
 
 def test_json_guess_first_key_then_joints_in_schema_order():
     tc = drafter(max_tokens=40)
-    assert json_draft(tc, '\n{"') == 'location": "'                      # first (required) key
-    assert json_draft(tc, '\n{"location": "Paris"') == ', "date": "'     # next key in schema order
-    assert json_draft(tc, '\n{"location": "Paris", "date": "today"') == ', "unit": "'
-    assert json_draft(tc, '\n{"location": "Paris", "unit": "celsius"') == "}"   # nothing after unit: close
+    assert json_draft(tc, '{"') == 'location": "'                      # first (required) key
+    assert json_draft(tc, '{"location": "Paris"') == ', "date": "'     # next key in schema order
+    assert json_draft(tc, '{"location": "Paris", "date": "today"') == ', "unit": "'
+    assert json_draft(tc, '{"location": "Paris", "unit": "celsius"') == "}"   # nothing after unit: close
 
 
 def test_json_guess_follows_the_models_layout():
     tc = drafter(max_tokens=40)
-    assert json_draft(tc, '\n{\n  "location": "Paris"') == ',\n  "date": "'
-    assert json_draft(tc, '\n{\n  "location": "Paris",') == '\n  "date": "'
-    assert json_draft(tc, '\n{\n  "location": "Paris", "unit": "celsius"') == "\n}"
+    assert json_draft(tc, '{\n  "location": "Paris"') == ',\n  "date": "'
+    assert json_draft(tc, '{\n  "location": "Paris",') == '\n  "date": "'
+    assert json_draft(tc, '{\n  "location": "Paris", "unit": "celsius"') == "\n}"
 
 
 def test_json_guess_values_from_the_query():
     tc = drafter(max_tokens=40)
-    assert json_draft(tc, '\n{"location": "Reyk', sources=["chilly in Reykjavik on sunday?"]) == "javik on"
+    assert json_draft(tc, '{"location": "Reyk', sources=["chilly in Reykjavik on sunday?"]) == "javik on"
 
 
 def test_json_guess_unquoted_parameters():
     fn = schema.from_json_schema({"name": "area", "parameters": {"required": ["base", "unit"], "properties": {
         "base": {"type": "integer"}, "unit": {"type": "string"}}}})
     tc = drafter(max_tokens=40)
-    assert json_draft(tc, '\n{"', fn) == 'base": '                          # no quote: the value is a number
-    assert json_draft(tc, '\n{"base": 3,', fn) == ' "unit": "'
+    assert json_draft(tc, '{"', fn) == 'base": '                          # no quote: the value is a number
+    assert json_draft(tc, '{"base": 3,', fn) == ' "unit": "'
 
 
 # ---- verification and rollback ------------------------------------------------------------------------------
@@ -266,11 +266,12 @@ def test_json_spec_equals_plain_generation_with_fewer_calls(tc_fp32):
 @needs_adapter
 def test_real_rollback_leaves_cache_as_if_guess_was_never_fed(tc_fp32):
     """After a partially rejected guess, the next predictions must equal a run that never saw it."""
-    from tool_caller.model import TOOL_ORDER, build_prompt, encode
+    from tool_caller.model import TOOL_ORDER, build_prompt, encode, params_turn
 
     tc = tc_fp32
     prompt = encode(tc.tok, build_prompt(tc.tok, "gonna be chilly in Reykjavik on sunday?", TOOL_ORDER))
-    opening = prompt + [tc.letter_ids[1]] + encode(tc.tok, '\n{"location": "')
+    opening = (prompt + [tc.letter_ids[1]] + encode(tc.tok, params_turn("get_weather"))
+               + encode(tc.tok, '{"location": "'))
     re_, *good = encode(tc.tok, "Reykjavik")  # Re | yk, jav, ik
 
     spec = _CachedRun(tc.model, tc.device)

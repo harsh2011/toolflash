@@ -71,12 +71,12 @@ def test_args_correct_uses_execution_match():
 
 def test_answer_segments_follow_schema_order():
     segs = answer_segments("get_weather", {"unit": "celsius", "location": "Paris"})  # dict order doesn't matter
-    assert segs == [("fixed", '\n{"location": "'), ("value", "Paris"),
+    assert segs == [("fixed", '{"location": "'), ("value", "Paris"),
                     ("fixed", '", "unit": "'), ("value", "celsius"), ("fixed", '"}')]
     text = "".join(t for _, t in segs)
     assert json.loads(text) == {"location": "Paris", "unit": "celsius"}
     assert answer_segments(NONE, {}) == []
-    assert boundary_text(END, first=True) == "\n{}"
+    assert boundary_text(END, first=True) == "{}"
 
 
 @pytest.mark.model
@@ -88,15 +88,20 @@ def test_training_target_matches_inference_segmentation():
     """
     from transformers import AutoTokenizer
 
-    from tool_caller.model import target_ids
+    from tool_caller.model import params_turn, target_ids
 
     tok = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
     for ex in generate(300, "train", seed=9):
-        ids = target_ids(tok, TOOL_ORDER, ex.tool, ex.arguments)
+        ids, is_target = target_ids(tok, TOOL_ORDER, ex.tool, ex.arguments)
+        assert is_target[0] and ids[-1] == tok.eos_token_id and is_target[-1]
+        if ex.tool == "none":
+            assert len(ids) == 2
+            continue
+        turn = tok(params_turn(ex.tool), add_special_tokens=False)["input_ids"]
+        assert ids[1 : 1 + len(turn)] == turn and not any(is_target[1 : 1 + len(turn)])  # code-written context
         segs = answer_segments(ex.tool, ex.arguments)
-        assert ids[1:-1] == [i for _, t in segs for i in tok(t, add_special_tokens=False)["input_ids"]]
-        assert tok.decode(ids[1:-1]) == "".join(t for _, t in segs)
-        assert ids[-1] == tok.eos_token_id
+        assert ids[1 + len(turn) : -1] == [i for _, t in segs for i in tok(t, add_special_tokens=False)["input_ids"]]
+        assert all(is_target[1 + len(turn):])
 
 
 # ---- general schemas (JSON-schema functions, e.g. BFCL) ----------------------------------------------------
@@ -146,7 +151,7 @@ def test_answer_segments_with_unquoted_values():
     t = from_json_schema(FN)
     segs = answer_segments(t, {"base": 3, "unit": "cm", "sides": [3, 4], "height": 2.5})
     text = "".join(x for _, x in segs)
-    assert text == '\n{"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}'
+    assert text == '{"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}'
     assert json.loads(text) == {"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}
     # a string value's closing quote opens the next boundary; after a number there is none
     assert boundary_text("unit", False, quoted=True, after_quoted=False) == ', "unit": "'
@@ -239,3 +244,30 @@ def test_bfcl_scoring():
     assert not call_correct(SimpleNamespace(tool="triangle.area", arguments={**ok.arguments, "extra": 1}), gold)
     assert not call_correct(SimpleNamespace(tool="other", arguments=ok.arguments), gold)
     assert not call_correct(SimpleNamespace(tool="triangle.area", arguments={"base": 5, "name": "NYC"}), gold)
+
+
+def test_two_stage_prompt_decision_lists_only_names_and_descriptions():
+    from tool_caller.model import build_chat, params_turn
+
+    fn = {"name": "calc_density", "description": "Density of a substance.",
+          "parameters": {"type": "dict", "required": ["mass"],
+                         "properties": {"mass": {"type": "integer", "description": "Mass in kg."},
+                                        "unit": {"type": "string", "enum": ["kg/m3", "g/cm3"]}}}}
+    listing = build_chat("density?", [fn, "none"])[1]["content"]
+    assert "A. calc_density: Density of a substance." in listing
+    assert "B. none:" in listing
+    assert "mass" not in listing  # parameters are not in the decision prompt
+    turn = params_turn(fn)
+    params = json.loads(turn.split("Parameters of calc_density:\n", 1)[1].split("\n\n")[0])
+    assert params == {"mass": {"type": "integer", "required": True, "description": "Mass in kg."},
+                      "unit": {"type": "string", "required": False, "enum": ["kg/m3", "g/cm3"]}}
+    assert turn.startswith("<|im_end|>\n<|im_start|>user\n") and turn.endswith("</think>\n\n")
+
+
+def test_builtin_tool_definitions_are_stored_in_json():
+    from pathlib import Path
+
+    import tool_caller.tools as T
+
+    stored = json.loads((Path(T.__file__).with_name("tools.json")).read_text())
+    assert set(stored) == {"calculator", "get_weather"} and stored == T.TOOLS

@@ -1,0 +1,35 @@
+{
+  "calculator": {
+    "description": "Evaluate an arithmetic expression exactly.",
+    "parameters": {
+      "expression": {
+        "type": "string",
+        "required": true,
+        "description": "Python-style arithmetic using numbers, + - * / ** ( ), sqrt()"
+      }
+    }
+  },
+  "get_weather": {
+    "description": "Get the current weather or forecast for a city.",
+    "parameters": {
+      "location": {
+        "type": "string",
+        "required": true,
+        "description": "City name"
+      },
+      "date": {
+        "type": "string",
+        "required": false,
+        "description": "today, tomorrow, a weekday, or 'this weekend' (default: today)"
+      },
+      "unit": {
+        "type": "string",
+        "required": false,
+        "enum": [
+          "celsius",
+          "fahrenheit"
+        ]
+      }
+    }
+  }
+}

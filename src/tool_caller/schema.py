@@ -100,6 +100,23 @@ def render(tool: dict) -> str:
     return line
 
 
+def brief(tool: dict) -> str:
+    """Decision prompt: one short line per function, name and description only (no parameters)."""
+    return f"{tool['name']}: {tool['description']}"
+
+
+def params_json(tool: dict) -> str:
+    """The chosen function's parameters, given to the model for value prediction only: one entry per parameter,
+    keyed by its name (so the arguments object has the same top-level keys)."""
+    out = {}
+    for p, d in tool["parameters"].items():
+        out[p] = {"type": d["type"], "required": d["required"]}
+        for k in ("description", "enum", "default"):
+            if d.get(k) not in (None, ""):
+                out[p][k] = d[k]
+    return json.dumps(out, ensure_ascii=False)
+
+
 def key(tools: list[dict]) -> str:
     """Identity of a tool set (for caching the prompt prefix)."""
     return json.dumps(tools, sort_keys=True)
