@@ -10,7 +10,7 @@ The benchmark uses BFCL `multiple` and `irrelevance`. Requests that share a func
 are dropped, so the benchmark's functions stay unseen. BFCL `simple` is not used: most of it shares functions and
 queries with `multiple`.
 
-Run:  uv run python scripts/build_mix_data.py [--n-builtin 400 --n-pos 600 --n-neg 400]  -> data/train_mix.jsonl
+Run:  uv run python src/scripts/build_mix_data.py [--n-builtin 400 --n-pos 600 --n-neg 400]  -> data/train_mix.jsonl
 """
 
 from __future__ import annotations
@@ -25,9 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from benchmark_bfcl import DATA, REPO, read_jsonl  # noqa: E402
 
-from tool_caller import schema  # noqa: E402
-from tool_caller.data import ToolExample, load, save  # noqa: E402
-from tool_caller.model import answer_segments  # noqa: E402
+from toolflash import schema  # noqa: E402
+from toolflash.data import ToolExample, load, save  # noqa: E402
+from toolflash.model import answer_segments  # noqa: E402
 
 SOURCES = ["BFCL_v3_live_simple.json", "possible_answer/BFCL_v3_live_simple.json", "BFCL_v3_live_multiple.json",
            "possible_answer/BFCL_v3_live_multiple.json", "BFCL_v3_live_irrelevance.json"]

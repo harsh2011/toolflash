@@ -1,5 +1,5 @@
 [project]
-name = "tool-caller"
+name = "toolflash"
 version = "0.1.0"
 description = "A two-tool caller on Qwen3.5-0.8B: tool probabilities from the first token, then schema-guided generation of the tool's parameter values."
 readme = "README.md"
@@ -16,14 +16,19 @@ dependencies = [
 dev = ["pytest>=8"]
 
 [project.scripts]
-tool-caller = "tool_caller.cli:main"
+toolflash = "toolflash.cli:main"
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/tool_caller"]
+# The package's files sit directly in src/ and are installed as `toolflash` (src/scripts is not part of it).
+[tool.setuptools]
+package-dir = {"toolflash" = "src", "toolflash.tools" = "src/tools"}
+packages = ["toolflash", "toolflash.tools"]
+
+[tool.setuptools.package-data]
+"toolflash.tools" = ["tools.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

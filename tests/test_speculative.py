@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from tool_caller.models import default_adapter
+from toolflash.models import default_adapter
 import torch
 
-from tool_caller import schema
-from tool_caller.model import MAX_DRAFT_TOKENS, ToolCaller, _CachedRun
+from toolflash import schema
+from toolflash.model import MAX_DRAFT_TOKENS, ToolCaller, _CachedRun
 
 # ---- fakes ----------------------------------------------------------------------------------------------
 
@@ -250,7 +250,7 @@ def test_cache_spec_equals_cache_with_fewer_calls(tc_fp32):
 @pytest.mark.model
 @needs_adapter
 def test_json_spec_equals_plain_generation_with_fewer_calls(tc_fp32):
-    from tool_caller.model import TOOL_ORDER
+    from toolflash.model import TOOL_ORDER
 
     specs = schema.normalize_all(TOOL_ORDER)
     calls_plain = calls_spec = 0
@@ -268,7 +268,7 @@ def test_json_spec_equals_plain_generation_with_fewer_calls(tc_fp32):
 @needs_adapter
 def test_real_rollback_leaves_cache_as_if_guess_was_never_fed(tc_fp32):
     """After a partially rejected guess, the next predictions must equal a run that never saw it."""
-    from tool_caller.model import TOOL_ORDER, build_prompt, encode, params_turn
+    from toolflash.model import TOOL_ORDER, build_prompt, encode, params_turn
 
     tc = tc_fp32
     prompt = encode(tc.tok, build_prompt(tc.tok, "gonna be chilly in Reykjavik on sunday?", TOOL_ORDER))

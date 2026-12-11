@@ -1,4 +1,4 @@
-"""CLI: `tool-caller {build-data,train,eval,call}`."""
+"""CLI: `toolflash {build-data,train,eval,call}`."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from pathlib import Path
 from . import models
 from .common import check_model_path
 
-MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # tool_caller.model.MODES
+MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # toolflash.model.MODES
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="tool-caller")
+    p = argparse.ArgumentParser(prog="toolflash")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("build-data", help="Generate synthetic train/eval data with gold arguments")

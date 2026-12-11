@@ -1,10 +1,10 @@
 """In-domain evaluation of several decoding modes on the built-in tools (calculator, get_weather, none).
 
-Uses data/eval.jsonl (synthetic, `tool-caller build-data`), the same fixed sample of requests for every mode.
+Uses data/eval.jsonl (synthetic, `toolflash build-data`), the same fixed sample of requests for every mode.
 The tool set is the same for every request, so the cache modes reuse the cached fixed prompt (as in deployment).
 
-Run:  uv run python scripts/eval_local.py --model qwen3-0.6b                 # untrained base model
-      uv run python scripts/eval_local.py --model outputs/qwen3-0.6b-lora    # LoRA adapter
+Run:  uv run python src/scripts/eval_local.py --model qwen3-0.6b                 # untrained base model
+      uv run python src/scripts/eval_local.py --model outputs/qwen3-0.6b-lora    # LoRA adapter
       options: [--modes ...] [--limit 100] [--dtype float32|bfloat16]; results in outputs/eval/<model>/results.json
 """
 
@@ -17,10 +17,10 @@ from pathlib import Path
 
 import torch
 
-from tool_caller import models
-from tool_caller.data import load
-from tool_caller.evaluate import evaluate
-from tool_caller.model import MODES, ToolCaller
+from toolflash import models
+from toolflash.data import load
+from toolflash.evaluate import evaluate
+from toolflash.model import MODES, ToolCaller
 
 
 def main():

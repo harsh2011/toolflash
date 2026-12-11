@@ -2267,7 +2267,7 @@ wheels = [
 ]
 
 [[package]]
-name = "tool-caller"
+name = "toolflash"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

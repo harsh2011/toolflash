@@ -71,7 +71,7 @@ def check_model_path(parser: argparse.ArgumentParser, model: str) -> None:
         others = sorted(str(d.parent) for d in Path("outputs").glob("*/adapter_config.json")) if Path("outputs").exists() else []
         hint = f" Trained models found: {', '.join(others)} (pass one with --model)." if others else ""
         parser.error(f"model folder '{model}' does not exist. Train it first with "
-                     f"`tool-caller train --config configs/train.yaml`, or pass --model "
+                     f"`toolflash train --config configs/train.yaml`, or pass --model "
                      f"{models.default_base()} for the untrained base model.{hint}")
 
 

@@ -5,8 +5,8 @@ here, a Hugging Face id, or a local folder. Adding a model = adding one entry to
 
 Choose the model:
     TOOL_CALLER_BASE=qwen3.5-0.8b uv run pytest -q               # tests (default: DEFAULT_BASE)
-    uv run python scripts/benchmark_bfcl.py --model qwen3-0.6b    # benchmark
-    uv run tool-caller train --config configs/train.yaml --base-model qwen3-0.6b
+    uv run python src/scripts/benchmark_bfcl.py --model qwen3-0.6b    # benchmark
+    uv run toolflash train --config configs/train.yaml --base-model qwen3-0.6b
 
 Requirements for a new model: a chat template with `enable_thinking` (or none needed), letters A-Z as single
 tokens, and an end-of-turn token as `eos_token`. LoRA targets default to every linear layer except the LM head.

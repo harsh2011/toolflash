@@ -10,8 +10,8 @@ function, no unknown arguments, every gold argument matching one of its accepted
 case-insensitively, ignoring spaces and punctuation; ints accepted for floats), and an optional argument only
 left out where the gold answer allows it.
 
-Run:  uv run python scripts/benchmark_bfcl.py --quick-check     # 50 + 50 requests
-      uv run python scripts/benchmark_bfcl.py                   # all 440 requests, ~25 min
+Run:  uv run python src/scripts/benchmark_bfcl.py --quick-check     # 50 + 50 requests
+      uv run python src/scripts/benchmark_bfcl.py                   # all 440 requests, ~25 min
       options: [--model qwen3-0.6b | qwen3.5-0.8b | <HF id> | outputs/<base>-lora] [--limit N] [--modes ...]
                [--dtype ...]; results in outputs/bfcl/<model>/
 Writes outputs/bfcl/results.json and prints the summary tables.
@@ -29,9 +29,9 @@ from pathlib import Path
 
 import torch
 
-from tool_caller import models
-from tool_caller.model import MODES, ToolCaller
-from tool_caller.tools import NONE
+from toolflash import models
+from toolflash.model import MODES, ToolCaller
+from toolflash.tools import NONE
 
 REPO = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
 QUICK_CHECK_PER_CATEGORY = 50  # quick check: 50 `multiple` + 50 `irrelevance` requests

@@ -18,7 +18,7 @@ TOOLS: dict[str, dict[str, Any]] = json.loads((Path(__file__).with_name("tools.j
 
 
 def render_tool(name: str) -> str:
-    from .schema import from_builtin, render
+    from ..schema import from_builtin, render
 
     return render(from_builtin(name))
 

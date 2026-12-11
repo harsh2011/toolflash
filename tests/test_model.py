@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tool_caller.models import default_adapter, default_base
+from toolflash.models import default_adapter, default_base
 
 pytestmark = pytest.mark.model
 
@@ -33,7 +33,7 @@ QUERIES = ["What are the area and perimeter of a triangle with sides 3, 4 and 5?
 
 @pytest.fixture(scope="module")
 def base_fp32():
-    from tool_caller.model import ToolCaller
+    from toolflash.model import ToolCaller
 
     tc = ToolCaller.load(default_base())
     tc.model = tc.model.float()  # exact comparisons between decoders
@@ -42,7 +42,7 @@ def base_fp32():
 
 def test_schema_guided_output_is_always_well_formed(base_fp32):
     """Even the untrained model gives schema-valid structure when code writes it."""
-    from tool_caller import schema
+    from toolflash import schema
 
     specs = {t["name"]: t for t in schema.normalize_all(FUNCTIONS)}
     for q in QUERIES:
@@ -67,7 +67,7 @@ def test_schema_guided_decoders_agree_on_the_base_model(base_fp32):
 
 def test_json_spec_is_exact_on_the_base_model(base_fp32):
     """Guessing never changes the output: same text as generating the parameter JSON one token per call."""
-    from tool_caller import schema
+    from toolflash import schema
 
     specs = schema.normalize_all(FUNCTIONS)
     for q in QUERIES:
@@ -77,7 +77,7 @@ def test_json_spec_is_exact_on_the_base_model(base_fp32):
 
 
 def test_all_decoders_agree_on_the_trained_adapter():
-    from tool_caller.model import ToolCaller
+    from toolflash.model import ToolCaller
 
     adapter = Path(default_adapter())
     if not (adapter / "adapter_config.json").exists():
@@ -95,7 +95,7 @@ def test_all_decoders_agree_on_the_trained_adapter():
 @pytest.mark.model
 def test_learned_adapter_needs_no_function_list():
     """A learned-set adapter picks the right tool and valid arguments from the request alone."""
-    from tool_caller.model import ToolCaller
+    from toolflash.model import ToolCaller
 
     adapter = Path(default_adapter() + "-learned")
     if not (adapter / "adapter_config.json").exists():

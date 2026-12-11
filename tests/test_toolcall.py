@@ -5,12 +5,12 @@ import random
 
 import pytest
 
-from tool_caller.models import hf_id
+from toolflash.models import hf_id
 
-from tool_caller.data import CALC, EVAL_ONLY_CITIES, generate
-from tool_caller.evaluate import args_correct
-from tool_caller.model import END, TOOL_ORDER, answer_segments, boundary_text, build_chat
-from tool_caller.tools import NONE, render_tool, safe_eval, validate_args
+from toolflash.data import CALC, EVAL_ONLY_CITIES, generate
+from toolflash.evaluate import args_correct
+from toolflash.model import END, TOOL_ORDER, answer_segments, boundary_text, build_chat
+from toolflash.tools import NONE, render_tool, safe_eval, validate_args
 
 
 def test_safe_eval_arithmetic_only():
@@ -61,7 +61,7 @@ def test_calculator_gold_matches_query_numbers():
 
 
 def test_args_correct_uses_execution_match():
-    from tool_caller.data import ToolExample
+    from toolflash.data import ToolExample
 
     ex = ToolExample("17.5% of 2340", "calculator", {"expression": "2340 * 17.5 / 100"})
     assert args_correct(ex, {"expression": "17.5/100*2340"})
@@ -90,7 +90,7 @@ def test_training_target_matches_inference_segmentation():
     """
     from transformers import AutoTokenizer
 
-    from tool_caller.model import params_turn, target_ids
+    from toolflash.model import params_turn, target_ids
 
     tok = AutoTokenizer.from_pretrained(hf_id())
     for ex in generate(300, "train", seed=9):
@@ -118,7 +118,7 @@ FN = {"name": "triangle.area", "description": "Area of a triangle.",
 
 
 def test_json_schema_functions_are_normalized():
-    from tool_caller.schema import from_json_schema, is_quoted, render
+    from toolflash.schema import from_json_schema, is_quoted, render
 
     t = from_json_schema(FN)
     kinds = {p: d["kind"] for p, d in t["parameters"].items()}
@@ -137,7 +137,7 @@ def test_builtin_tools_render_exactly_as_before():
 
 
 def test_validate_types():
-    from tool_caller.schema import from_json_schema, validate
+    from toolflash.schema import from_json_schema, validate
 
     t = from_json_schema(FN)
     assert validate(t, {"base": 3, "height": 2.5, "unit": "cm", "sides": [1, 2], "exact": True}) == []
@@ -148,7 +148,7 @@ def test_validate_types():
 
 
 def test_answer_segments_with_unquoted_values():
-    from tool_caller.schema import from_json_schema
+    from toolflash.schema import from_json_schema
 
     t = from_json_schema(FN)
     segs = answer_segments(t, {"base": 3, "unit": "cm", "sides": [3, 4], "height": 2.5})
@@ -161,7 +161,7 @@ def test_answer_segments_with_unquoted_values():
 
 
 def test_value_end_scanner():
-    from tool_caller.model import ValueEnd
+    from toolflash.model import ValueEnd
 
     def run(pieces):
         e = ValueEnd()
@@ -178,7 +178,7 @@ def test_value_end_scanner():
 
 
 def test_answer_complete():
-    from tool_caller.model import answer_complete
+    from toolflash.model import answer_complete
 
     assert not answer_complete('{"name": "f", "arguments": {"a": 1')
     assert answer_complete('{"name": "f", "arguments": {"a": 1}}')
@@ -208,7 +208,7 @@ class FakeRun:
 
 
 def backend(run):
-    from tool_caller.model import _CachedBackend
+    from toolflash.model import _CachedBackend
 
     be = _CachedBackend.__new__(_CachedBackend)
     be.run = run
@@ -235,7 +235,7 @@ def test_bfcl_scoring():
     import sys
     from types import SimpleNamespace
 
-    sys.path.insert(0, "scripts")
+    sys.path.insert(0, "src/scripts")
     from benchmark_bfcl import call_correct
 
     gold = {"triangle.area": {"base": [5], "height": [2.0, 2], "unit": ["", "cm"], "name": ["New York", "NYC"]}}
@@ -249,7 +249,7 @@ def test_bfcl_scoring():
 
 
 def test_two_stage_prompt_decision_lists_only_names_and_descriptions():
-    from tool_caller.model import build_chat, params_turn
+    from toolflash.model import build_chat, params_turn
 
     fn = {"name": "calc_density", "description": "Density of a substance.",
           "parameters": {"type": "dict", "required": ["mass"],
@@ -271,7 +271,7 @@ def test_two_stage_prompt_decision_lists_only_names_and_descriptions():
 def test_builtin_tool_definitions_are_stored_in_json():
     from pathlib import Path
 
-    import tool_caller.tools as T
+    import toolflash.tools as T
 
     stored = json.loads((Path(T.__file__).with_name("tools.json")).read_text())
     assert set(stored) == {"calculator", "get_weather"} and stored == T.TOOLS
@@ -282,8 +282,8 @@ def test_stage_two_turn_comes_from_the_chat_template(model):
     """The stage-2 turn is built from each tokenizer's template; for the Qwen models it is the ChatML turn."""
     from transformers import AutoTokenizer
 
-    from tool_caller.model import PARAMS_PROMPT, params_turn
-    from tool_caller import schema
+    from toolflash.model import PARAMS_PROMPT, params_turn
+    from toolflash import schema
 
     spec = schema.from_builtin("calculator")
     msg = PARAMS_PROMPT.format(name="calculator", params=schema.params_json(spec))
@@ -292,7 +292,7 @@ def test_stage_two_turn_comes_from_the_chat_template(model):
 
 
 def test_model_selection():
-    from tool_caller import models
+    from toolflash import models
 
     assert models.hf_id("qwen3-0.6b") == "Qwen/Qwen3-0.6B"
     assert models.hf_id("org/some-model") == "org/some-model"          # any HF id or folder passes through
@@ -306,8 +306,8 @@ def test_training_example_with_its_own_functions():
 
     from transformers import AutoTokenizer
 
-    from tool_caller.data import ToolExample
-    from tool_caller.train import featurize
+    from toolflash.data import ToolExample
+    from toolflash.train import featurize
 
     tok = AutoTokenizer.from_pretrained(hf_id())
     fns = [{"name": "get_time", "description": "Time in a city.",
@@ -327,7 +327,7 @@ def test_bfcl_answer_picking():
     import sys
     from pathlib import Path
 
-    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    sys.path.insert(0, str(Path(__file__).parents[1] / "src" / "scripts"))
     from build_mix_data import pick
 
     assert pick(["", "x"]) == "x"                       # "" = may be omitted; take the first real value
@@ -340,8 +340,8 @@ def test_learned_prompt_has_no_function_list():
     """Learned mode: the prompt is the instruction and the request only; the model writes the function's name."""
     from transformers import AutoTokenizer
 
-    from tool_caller import schema
-    from tool_caller.model import TOOL_ORDER, build_prompt, learned_options
+    from toolflash import schema
+    from toolflash.model import TOOL_ORDER, build_prompt, learned_options
 
     tok = AutoTokenizer.from_pretrained(hf_id())
     p = build_prompt(tok, "Weather in Oslo?", list(TOOL_ORDER), learned=True)
@@ -357,8 +357,8 @@ def test_learned_training_target():
 
     from transformers import AutoTokenizer
 
-    from tool_caller.data import ToolExample
-    from tool_caller.train import featurize
+    from toolflash.data import ToolExample
+    from toolflash.train import featurize
 
     tok = AutoTokenizer.from_pretrained(hf_id())
     ex = ToolExample("Weather in Oslo tomorrow?", "get_weather", {"location": "Oslo", "date": "tomorrow"})
