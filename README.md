@@ -50,6 +50,81 @@ Median tokens per request over the 100 quick-check requests, with each model's t
 |---|---|---|---|---|---|
 | qwen3.5-0.8b | 213.5 (121–491) | 109 (87–195) | 131 | 159.5 | 49% smaller |
 
+#### What the prompts look like
+
+Request `multiple_107`: *"What is the density of a substance with a mass of 45 kg and a volume of 15 m³?"*, with 2 functions plus `none`. Exact text as the model receives it (`Qwen/Qwen3.5-0.8B` chat template):
+
+**One stage: 270 tokens** (the earlier format). Every function with its full signature, then one line per parameter description; the model answers with a letter and, on the next line, the arguments. Every function's parameters are read, although only one function is used.
+
+```
+<|im_start|>system
+You are a tool-calling model. Pick the tool for the user's request by writing its letter. If that tool takes arguments, write them on the next line as one JSON object. Write nothing else.<|im_end|>
+<|im_start|>user
+Tools:
+A. mix_paint_color(color1: string, color2: string, lightness?: integer): Combine two primary paint colors and adjust the resulting color's lightness level.
+   - color1: The first primary color to be mixed.
+   - color2: The second primary color to be mixed.
+   - lightness: The desired lightness level of the resulting color in percentage. The default level is set to 50%.
+B. calculate_density(mass: integer, volume: integer, unit?: string): Calculate the density of a substance based on its mass and volume.
+   - mass: The mass of the substance in kilograms.
+   - volume: The volume of the substance in cubic meters.
+   - unit: The unit of density. Default is kg/m³
+C. none: no tool is needed, or no tool fits the request
+
+Request: What is the density of a substance with a mass of 45 kg and a volume of 15 m³?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Two stage, step 1, decision: 129 tokens.** Only each function's name and description. The next token is the letter; one forward pass gives every function's probability. `none` is always last; if it wins, the answer ends here.
+
+```
+<|im_start|>system
+You are a tool-calling model. Pick the tool for the user's request by writing its letter. Write nothing else.<|im_end|>
+<|im_start|>user
+Tools:
+A. mix_paint_color: Combine two primary paint colors and adjust the resulting color's lightness level.
+B. calculate_density: Calculate the density of a substance based on its mass and volume.
+C. none: no tool is needed, or no tool fits the request
+
+Request: What is the density of a substance with a mass of 45 kg and a volume of 15 m³?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Two stage, step 2, parameters: 125 tokens**, added only after a function is chosen (here `B`, `calculate_density`). A new turn appended to the same conversation, so the cache of step 1 is kept and the question isn't processed again. It holds only the chosen function's parameter JSON, keyed by parameter name (type, required, description, and enum and default when present), taken from the function's stored definition. The model then writes the arguments.
+
+```
+B<|im_end|>
+<|im_start|>user
+Parameters of calculate_density:
+{"mass": {"type": "integer", "required": true, "description": "The mass of the substance in kilograms."}, "volume": {"type": "integer", "required": true, "description": "The volume of the substance in cubic meters."}, "unit": {"type": "string", "required": false, "description": "The unit of density. Default is kg/m³"}}
+
+Write its arguments for the request as one JSON object: {<parameter>: <value>, ...}.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+Total for this request: one stage 270 tokens; two stage 129 + 125 = 254 tokens, of which the decision step reads 129 (52% less than one stage). The saving grows with the number of functions, since step 1 lists them briefly and step 2 shows only one. For a request with a single short function, the two stages together can be longer than one stage, because the parameter JSON is wordier than a one-line signature.
+
+#### Prompt tokens actually read per request (qwen3.5-0.8b, untrained and finetuned)
+
+The prompt text is the same for the untrained and the finetuned models (same tokenizer, same prompts). What differs is how often step 2 is added: only when the model picks a function. Measured from the benchmark runs: mean tokens per request over the 100 quick-check requests, prompts only (not the tokens the model writes). The two-stage approaches make the same decisions, so they read the same prompts; `json+spec` differs from `cache+spec` only in its own written tokens.
+
+| Model | Approach | Decision prompt | Function chosen (step 2 added) | Parameter prompt (mean, 0 when declined) | Total prompt |
+|---|---|---|---|---|---|
+| untrained | `full-json` (one prompt, all signatures) | 262 | – | – | 262 |
+| untrained | two stage (`multipass` … `json+spec`) | 118 | 94 of 100 | 126 | 245 |
+| finetuned | two stage (`multipass` … `json+spec`) | 118 | 73 of 100 | 98 | 216 |
+| finetuned longer | two stage (`multipass` … `json+spec`) | 118 | 67 of 100 | 89 | 208 |
+| finetuned mixed | two stage (`multipass` … `json+spec`) | 118 | 56 of 100 | 74 | 192 |
+
 ### Benchmark: BFCL quick check
 
 `scripts/benchmark_bfcl.py --quick-check`: 100 fixed BFCL v3 requests, 50 `multiple` (2–4 candidate functions, one is right) and 50 `irrelevance` (no function fits; right answer `none`). These functions were never seen in training: requests sharing a function or a query with them are excluded from the mixed training data.
@@ -69,6 +144,34 @@ Median tokens per request over the 100 quick-check requests, with each model's t
 | qwen3.5-0.8b | `json+spec (finetuned mixed)` | 100% | 78% | 98% | 88% | 0.363 s | 5.7 | 214 | 853 / 1275 (67%) |
 
 *Positions* = token positions the model processes per request; *valid* = parsed and schema-valid. With 50 requests per category one request is 2 points.
+
+### Fixed function set: learned functions vs listed functions
+
+The finetuning goal: a model trained on a specific set of functions doesn't need them in the prompt. In the **learned** mode (`configs/learned.yaml`, `--mode learned`) the prompt is only an instruction and the request; the model writes the function's name (scored over the known names), then the code writes the JSON structure and the model the values, as in `cache+spec`. This only works on the function set it was trained on, so it is tested on that set: 300 held-out requests from `data/eval.jsonl` (`scripts/eval_local.py --limit 0`; calculator, get_weather, none; synthetic, with question templates and cities not used in training). Each finetuned model below used the same steps (63 for built-in and learned, 175 for mixed).
+
+| Approach | Prompt tokens per request | Fixed part (cached once) | Right function | Fully correct call | Valid output | Time per request (median) | Model calls | Positions processed |
+|---|---|---|---|---|---|---|---|---|
+| `full-json`, untrained | 152 | 132 | 83% | 28% | 45% | 0.768 s | 23.9 | 175 |
+| two stage `cache+spec`, finetuned (built-in data) | 175 | 81 | 100% | 100% | 100% | 0.331 s | 6.0 | 115 |
+| two stage `cache+spec`, finetuned mixed | 175 | 81 | 100% | 98% | 100% | 0.332 s | 6.0 | 115 |
+| **learned** (no function list, no parameter JSON), finetuned | 75 | 55 | 100% | 99% | 100% | 0.289 s | 6.0 | 42 |
+
+*Prompt tokens* = full prompt per request, mean (two stage: decision prompt plus the chosen function's parameter JSON when one is chosen). *Fixed part* = the part before the request, the same every time, computed once and reused; *positions processed* counts only what is new per request.
+
+### Prompt size vs number of functions
+
+Median cost per function over the 666 distinct BFCL `multiple`/`irrelevance` functions: **79 tokens** in the one-stage prompt (signature + parameter descriptions; `full-json` is the same), **21 tokens** in the two-stage decision prompt (name + description), and **132 tokens** once for the chosen function's parameter JSON. Fixed part (instruction, chat markers, request): 93.5 one stage, 76.5 two stage, 77.5 learned. So with N functions: one stage ≈ 93.5 + 79·N; two stage ≈ 208.5 + 21·N; learned ≈ 77.5, whatever N is.
+
+| Functions N | One stage / full-json | Two stage (decision + parameters) | Learned (fixed set) |
+|---|---|---|---|
+| 1 | 172 | 230 | 78 |
+| 2 | 252 | 250 | 78 |
+| 4 | 410 | 292 | 78 |
+| 10 | 884 | 418 | 78 |
+| 25 | 2,068 | 734 | 78 |
+| 100 | 7,994 | 2,308 | 78 |
+
+Two stage is smaller from about 2 functions on; with 1 function the parameter JSON costs more than one signature line. Letters limit the two-stage list to 25 functions plus `none`. The learned prompt doesn't grow, but the model has to be retrained whenever a function is added or changed, and works only on the functions it was trained on.
 
 <!-- report:end -->
 
@@ -101,6 +204,25 @@ All results are for Qwen3.5-0.8B on 100 BFCL requests.
   With the chosen function's parameter JSON the total is 159.5.
 - With 50 requests per category, one request is 2 points.
 
+### Fixed function set: learned functions
+
+Tested on the fixed set the models were trained on: all 300 held-out requests in `data/eval.jsonl` (calculator,
+get_weather, none), table above.
+
+- **The learned mode works without any function details in the prompt:** 100% right function and 99% fully
+  correct calls (296 of 300). The prompt is 75 tokens, against 175 for two stage and 152 for `full-json`.
+- **The model processes 2.7× fewer positions per request than two stage** (42 vs 115), and requests are 13% faster
+  (0.29 s vs 0.33 s). Time is dominated by the model calls for the argument values (6.0 for both), not by the
+  prompt.
+- **Accuracy is within 1 point of two stage trained on the same data** (99% vs 100%). All 3 errors come from one
+  held-out question template (*"2 of us owe $5,810 total, per person?"* → `5810 / 3`). The mixed adapter fails
+  on the same template (98%).
+- **Training is about 2× faster** (2.4 min vs 4.5 min for the same 500 examples): the sequences are half as long.
+- **For this 2-function set, two stage is longer than `full-json`** (175 vs 152 tokens): with so few functions
+  the parameter JSON costs more than it saves. That's the 1–2 function case of the scaling table. The learned
+  prompt stays at about 75–78 tokens however many functions the set has, while two stage grows by 21 tokens and
+  one stage by 79 tokens per function.
+
 ### How to improve further
 
 Remaining errors of fine-tuned mixed `cache+spec` (10 wrong calls, 6 missed declines out of 100):
@@ -127,6 +249,7 @@ Remaining errors of fine-tuned mixed `cache+spec` (10 wrong calls, 6 missed decl
 | `cache+spec` (default) | scored, two-stage | same as `cache`, plus **speculative decoding**: values guessed from the query, checked several tokens per call |
 | `json+spec` | scored, two-stage | the **model writes the JSON** (code writes only `{"`), with **speculative decoding**: structure guessed from the parameter JSON, values from the query |
 | `cache+spec` / `json+spec` (finetuned) | same, with the LoRA adapter | same |
+| `learned` (finetuned, fixed set) | the model **writes the function's name**, scored over the known names; **no function list** in the prompt | code writes the structure, values guessed as in `cache+spec`; **no parameter JSON** in the prompt |
 
 `multipass`, `cache` and `cache+spec` give identical answers by construction: they make the same decisions and
 differ only in how much the model computes. `json+spec` gives exactly the text of plain greedy generation. Both
@@ -276,6 +399,36 @@ feed [1]                 + guess [5· m·³]         1 of 3     → }  (complete
               13 tokens written by the model in 5 calls; 9 of 12 guessed tokens accepted (full-json: 24 calls)
 ```
 
+### `learned`: functions learned in training, not listed in the prompt
+
+For a fixed set of functions, a fine-tuned model can know them without reading them. The prompt is only an
+instruction and the request:
+
+```
+<|im_start|>system
+You are a tool-calling model for a fixed set of tools. Write the name of the tool for the user's request, or none, then its arguments as one JSON object on the next line. Write nothing else.<|im_end|>
+<|im_start|>user
+Request: temperature in Oslo tomorrow in fahrenheit<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+
+get_weather
+{"location": "Oslo", "date": "tomorrow", "unit": "fahrenheit"}<|im_end|>
+```
+
+- **Decision:** the model writes the function's **name**. It is scored over the known names (`calculator\n`,
+  `get_weather\n`, `none`) by the same branch walk used for optional parameters. Their first tokens differ, so it
+  takes one forward pass.
+- **Parameters:** no parameter JSON is given. The code knows the chosen function's parameters and writes the
+  structure; the model fills the values, with guesses from the request (as in `cache+spec`).
+- **Training** (`configs/learned.yaml`, `prompt: learned`): the same 500 built-in examples, with everything after
+  the prompt as the target (name, JSON, end of turn). Sequences are about 100 tokens instead of about 190, so
+  training is about 2× faster.
+- **Limits:** it works only on the functions it was trained on, and adding or changing one means retraining. It
+  can't be measured on BFCL, so it is tested on held-out requests for the same functions.
+
 ### Speculative decoding: how a guess is made and checked
 
 **Guessing ("prompt lookup").** The value so far (e.g. `Las`) is looked up in the query, in the query with
@@ -382,7 +535,14 @@ for a in lora lora-long lora-mix; do
   uv run python scripts/benchmark_bfcl.py --quick-check --model outputs/$TOOL_CALLER_BASE-$a --modes cache+spec json+spec
 done
 
-# 4. the report: outputs/report.md and the Results block of this README
+# 4. fixed function set: learned functions vs listed functions, on all 300 held-out requests (data/eval.jsonl)
+uv run tool-caller train --config configs/learned.yaml --output-dir outputs/$TOOL_CALLER_BASE-lora-learned
+uv run python scripts/eval_local.py --model $TOOL_CALLER_BASE --modes full-json --limit 0
+uv run python scripts/eval_local.py --model outputs/$TOOL_CALLER_BASE-lora --modes cache+spec --limit 0
+uv run python scripts/eval_local.py --model outputs/$TOOL_CALLER_BASE-lora-mix --modes cache+spec --limit 0
+uv run python scripts/eval_local.py --model outputs/$TOOL_CALLER_BASE-lora-learned --modes learned --limit 0
+
+# 5. the report: outputs/report.md and the Results block of this README
 uv run python scripts/make_report.py
 ```
 
@@ -423,7 +583,7 @@ uv run pytest -q                  # + real-model checks in float32 on the select
 
 The real-model checks: `multipass`, `cache` and `cache+spec` return the same function and arguments on BFCL-style
 functions (numbers, arrays, booleans, enums); `json+spec` produces exactly the text of plain greedy generation;
-rollback leaves the cache as if the rejected guess was never fed. Last run: 48 passed on Qwen3.5-0.8B and its adapter (`TOOL_CALLER_BASE=qwen3.5-0.8b`).
+rollback leaves the cache as if the rejected guess was never fed. Last run: 51 passed on Qwen3.5-0.8B and its adapters (`TOOL_CALLER_BASE=qwen3.5-0.8b`).
 
 ## Layout
 
@@ -431,6 +591,7 @@ rollback leaves the cache as if the rejected guess was never fed. Last run: 48 p
 scripts/
   benchmark_bfcl.py         BFCL benchmark (download, run, score, summary)
   build_mix_data.py         mixed training data: built-in tools + BFCL live (unseen by the benchmark)
+  eval_local.py             fixed-set eval on data/eval.jsonl (built-in tools), several modes
   make_report.py            results report: outputs/report.md + README Results block
 src/tool_caller/
   models.py                 base-model registry and selection
@@ -439,7 +600,8 @@ src/tool_caller/
   tools.py, tools.json      built-in tools (calculator, get_weather) and their definitions
   data.py, train.py         synthetic data and LoRA training
   evaluate.py, cli.py       evaluation, `tool-caller` CLI
-configs/                    smoke.yaml (short run), long.yaml, mix.yaml (mixed data), train.yaml
+configs/                    smoke.yaml (short run), long.yaml, mix.yaml (mixed data), learned.yaml (fixed set,
+                            no function list), train.yaml
 examples/functions.json     example function schemas for `tool-caller call --functions`
 tests/                      test_toolcall.py, test_speculative.py, test_model.py
 docs/                       tool_caller.md (design notes), learning.md

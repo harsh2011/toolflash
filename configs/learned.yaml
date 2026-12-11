@@ -1,0 +1,13 @@
+# Learned function set: the prompt is only the request (no function list, no parameter JSON); the model learns the
+# fixed set (calculator, get_weather, none) in training. Same data and steps as smoke.yaml. Use with --mode learned.
+# Base model: --base-model or $TOOL_CALLER_BASE.
+prompt: learned
+train_path: data/train.jsonl
+eval_path: data/eval.jsonl
+epochs: 1
+max_train_examples: 500
+batch_size: 8
+grad_accum: 1
+lr: 3.0e-4
+eval_limit: 60
+log_every: 10

@@ -11,7 +11,7 @@ from pathlib import Path
 from . import models
 from .common import check_model_path
 
-MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec"]  # tool_caller.model.MODES
+MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # tool_caller.model.MODES
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> None:
                    help="Run the tool (calculator locally; weather calls the Open-Meteo API)")
     c.add_argument("--tokens", action="store_true", help="Show per-token probabilities of generated values")
     c.add_argument("--mode", choices=MODE_CHOICES, default="cache+spec",
-                   help="full-json | multipass | cache | cache+spec (default) | json+spec")
+                   help="full-json | multipass | cache | cache+spec (default) | json+spec | learned (adapter trained with prompt: learned)")
     c.add_argument("--functions", help="JSON file with a list of function schemas (OpenAI / BFCL format) to use "
                                        "instead of the built-in tools; 'none' is added automatically")
     c.add_argument("--device")

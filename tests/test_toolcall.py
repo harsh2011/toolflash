@@ -334,3 +334,36 @@ def test_bfcl_answer_picking():
     assert pick([""]) == ""
     assert pick([{"size": ["large", "L"], "note": [""]}]) == {"size": "large"}
     assert pick([{"temp": 0.5}]) == {"temp": 0.5}       # nested value given directly
+
+
+def test_learned_prompt_has_no_function_list():
+    """Learned mode: the prompt is the instruction and the request only; the model writes the function's name."""
+    from transformers import AutoTokenizer
+
+    from tool_caller import schema
+    from tool_caller.model import TOOL_ORDER, build_prompt, learned_options
+
+    tok = AutoTokenizer.from_pretrained(hf_id())
+    p = build_prompt(tok, "Weather in Oslo?", list(TOOL_ORDER), learned=True)
+    assert "Request: Weather in Oslo?" in p
+    assert not any(w in p for w in ("calculator", "get_weather", "Tools:", "Parameters"))
+    opts = learned_options(tok, schema.normalize_all(TOOL_ORDER))
+    assert tok.decode(opts[0]) == "calculator\n" and tok.decode(opts[2]) == "none<|im_end|>"
+    assert len({o[0] for o in opts}) == len(opts)  # the first token already decides: one forward pass
+
+
+def test_learned_training_target():
+    import random
+
+    from transformers import AutoTokenizer
+
+    from tool_caller.data import ToolExample
+    from tool_caller.train import featurize
+
+    tok = AutoTokenizer.from_pretrained(hf_id())
+    ex = ToolExample("Weather in Oslo tomorrow?", "get_weather", {"location": "Oslo", "date": "tomorrow"})
+    ids, targets = featurize(tok, ex, random.Random(0), learned=True)
+    assert tok.decode([ids[t] for t in targets]) == 'get_weather\n{"location": "Oslo", "date": "tomorrow"}<|im_end|>'
+    assert targets == list(range(targets[0], len(ids)))   # everything after the prompt is a target
+    ids, targets = featurize(tok, ToolExample("hi", "none"), random.Random(0), learned=True)
+    assert tok.decode([ids[t] for t in targets]) == "none<|im_end|>"

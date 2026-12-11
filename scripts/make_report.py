@@ -53,6 +53,179 @@ def prompt_sizes(tok, requests: list[tuple[str, list, str]]) -> dict:
             "one_range": (min(one), max(one)), "dec_range": (min(dec), max(dec))}
 
 
+EXAMPLE_ID = "multiple_107"  # the density question, used to show the prompts
+
+
+def prompt_example(tok) -> list[str]:
+    """The three prompts for one BFCL request, exact text, with token counts and what each contains."""
+    e = next(x for x in load_examples() if x["id"] == EXAMPLE_ID)
+    tools = e["functions"] + ["none"]
+    gold = next(iter(e["gold"]))
+    fn = next(f for f in e["functions"] if f["name"] == gold)
+    one, dec, par = one_stage_prompt(tok, e["query"], tools), build_prompt(tok, e["query"], tools), params_turn(tok, fn)
+    n = lambda t: len(encode(tok, t))  # noqa: E731
+    letter = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[[f["name"] for f in e["functions"]].index(gold)]
+    block = lambda t: ["```", t.rstrip("\n"), "```"]  # noqa: E731
+    return [
+        "#### What the prompts look like", "",
+        f"Request `{EXAMPLE_ID}`: *\"{e['query']}\"*, with {len(e['functions'])} functions plus `none`. "
+        f"Exact text as the model receives it (`{tok.name_or_path}` chat template):", "",
+        f"**One stage: {n(one)} tokens** (the earlier format). Every function with its full signature, then one line "
+        "per parameter description; the model answers with a letter and, on the next line, the arguments. Every "
+        "function's parameters are read, although only one function is used.", "",
+        *block(one), "",
+        f"**Two stage, step 1, decision: {n(dec)} tokens.** Only each function's name and description. The next "
+        "token is the letter; one forward pass gives every function's probability. `none` is always last; if it "
+        "wins, the answer ends here.", "",
+        *block(dec), "",
+        f"**Two stage, step 2, parameters: {n(par)} tokens**, added only after a function is chosen (here `{letter}`, "
+        f"`{gold}`). A new turn appended to the same conversation, so the cache of step 1 is kept and the question "
+        "isn't processed again. It holds only the chosen function's parameter JSON, keyed by parameter name (type, "
+        "required, description, and enum and default when present), taken from the function's stored definition. "
+        "The model then writes the arguments.", "",
+        *block(letter + par), "",
+        f"Total for this request: one stage {n(one)} tokens; two stage {n(dec)} + {n(par)} = {n(dec) + n(par)} "
+        f"tokens, of which the decision step reads {n(dec)} ({100 * (1 - n(dec) / n(one)):.0f}% less than one "
+        "stage). The saving grows with the number of functions, since step 1 lists them briefly and step 2 shows only "
+        "one. For a request with a single short function, the two stages together can be longer than one stage, "
+        "because the parameter JSON is wordier than a one-line signature.", "",
+    ]
+
+
+def prompt_read(tok, base: str) -> list[str]:
+    """Prompt tokens each model actually reads per request in the benchmark runs: the decision prompt always, the
+    parameter turn only when it chose a function (full-json: its single prompt)."""
+    exs = {e["id"]: e for e in load_examples()}
+    n = lambda t: len(encode(tok, t))  # noqa: E731
+    cache: dict = {}
+    rows = []
+    for label, suffix, mode in APPROACHES:
+        if mode not in ("full-json", "cache+spec"):  # the other two-stage modes read the same prompts as cache+spec
+            continue
+        runs = read(f"outputs/bfcl/{base}{suffix}/quick_check.json") or []
+        runs = [r for r in runs if r["mode"] == mode]
+        if not runs:
+            continue
+        dec, par, chosen = [], [], 0
+        for r in runs:
+            e = exs[r["id"]]
+            tools = e["functions"] + ["none"]
+            if mode == "full-json":
+                dec.append(cache.setdefault(("fj", r["id"]), n(build_prompt(tok, e["query"], tools, full_json=True))))
+                par.append(0)
+                continue
+            dec.append(cache.setdefault(("dec", r["id"]), n(build_prompt(tok, e["query"], tools))))
+            fn = next((f for f in e["functions"] if f["name"] == r["tool"]), None)
+            par.append(cache.setdefault(("par", r["id"], r["tool"]), n(params_turn(tok, fn))) if fn else 0)
+            chosen += fn is not None
+        name = {"": "untrained", "-lora": "finetuned", "-lora-long": "finetuned longer",
+                "-lora-mix": "finetuned mixed"}[suffix]
+        mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
+        if mode == "full-json":
+            rows.append([name, "`full-json` (one prompt, all signatures)", f"{mean(dec):.0f}", "–", "–", f"{mean(dec):.0f}"])
+        else:
+            rows.append([name, "two stage (`multipass` … `json+spec`)", f"{mean(dec):.0f}",
+                         f"{chosen} of {len(runs)}", f"{mean(par):.0f}", f"{mean(dec) + mean(par):.0f}"])
+    return [f"#### Prompt tokens actually read per request ({base}, untrained and finetuned)", "",
+            "The prompt text is the same for the untrained and the finetuned models (same tokenizer, same prompts). "
+            "What differs is how often step 2 is added: only when the model picks a function. Measured from the "
+            "benchmark runs: mean tokens per request over the 100 quick-check requests, prompts only (not the "
+            "tokens the model writes). The two-stage approaches make the same decisions, so they read the same "
+            "prompts; `json+spec` differs from `cache+spec` only in its own written tokens.", "",
+            table(["Model", "Approach", "Decision prompt", "Function chosen (step 2 added)", "Parameter prompt (mean, 0 when declined)",
+                   "Total prompt"], rows), ""]
+
+
+FIXED_SET = [  # (label, adapter suffix, mode, prompt kind)
+    ("`full-json`, untrained", "", "full-json", "full-json"),
+    ("two stage `cache+spec`, finetuned (built-in data)", "-lora", "cache+spec", "two-stage"),
+    ("two stage `cache+spec`, finetuned mixed", "-lora-mix", "cache+spec", "two-stage"),
+    ("**learned** (no function list, no parameter JSON), finetuned", "-lora-learned", "learned", "learned"),
+]
+
+
+def fixed_set_section(tok, base: str) -> list[str]:
+    """Fixed function set (built-in tools): learned functions vs listed functions, on data/eval.jsonl."""
+    from tool_caller.data import load
+    from tool_caller.model import TOOL_ORDER
+
+    res = {sfx: read(f"outputs/eval/{base}{sfx}/results.json") for _, sfx, _, _ in FIXED_SET}
+    if not any(res.values()):
+        return []
+    n_req = next(r["n"] for r in res.values() if r)
+    exs = load("data/eval.jsonl")
+    if n_req < len(exs):
+        import random
+
+        exs = random.Random(0).sample(exs, n_req)
+    n = lambda t: len(encode(tok, t))  # noqa: E731
+    tools = list(TOOL_ORDER)
+    mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
+    fixed = lambda kind: n(build_prompt(tok, "Q", tools, full_json=kind == "full-json", learned=kind == "learned")  # noqa: E731
+                           .split("Request:")[0] + "Request:")
+    size = {
+        "full-json": mean([n(build_prompt(tok, e.query, tools, full_json=True)) for e in exs]),
+        "two-stage": mean([n(build_prompt(tok, e.query, tools))
+                           + (n(params_turn(tok, e.tool)) if e.tool != "none" else 0) for e in exs]),
+        "learned": mean([n(build_prompt(tok, e.query, tools, learned=True)) for e in exs]),
+    }
+    rows = []
+    for label, sfx, mode, kind in FIXED_SET:
+        r = res[sfx]
+        if not r or mode not in r["modes"]:
+            continue
+        s = r["modes"][mode]["summary"]
+        rows.append([label, f"{size[kind]:.0f}", str(fixed(kind)), pct(s["tool_accuracy"]),
+                     pct(s["full_call_accuracy"]), pct(s["valid_rate"]), f"{s['median_seconds']:.3f} s",
+                     f"{s['mean_forward_calls']:.1f}", f"{s['mean_positions']:.0f}"])
+    return ["### Fixed function set: learned functions vs listed functions", "",
+            f"The finetuning goal: a model trained on a specific set of functions doesn't need them in the prompt. "
+            f"In the **learned** mode (`configs/learned.yaml`, `--mode learned`) the prompt is only an instruction "
+            f"and the request; the model writes the function's name (scored over the known names), then the code "
+            f"writes the JSON structure and the model the values, as in `cache+spec`. This only works on the "
+            f"function set it was trained on, so it is tested on that set: {n_req} held-out requests from "
+            f"`data/eval.jsonl` (`scripts/eval_local.py --limit 0`; calculator, get_weather, none; synthetic, "
+            f"with question templates and cities not used in training). Each finetuned model below used the same "
+            f"steps (63 for built-in and learned, 175 for mixed).", "",
+            table(["Approach", "Prompt tokens per request", "Fixed part (cached once)", "Right function",
+                   "Fully correct call", "Valid output", "Time per request (median)", "Model calls",
+                   "Positions processed"], rows), "",
+            "*Prompt tokens* = full prompt per request, mean (two stage: decision prompt plus the chosen function's "
+            "parameter JSON when one is chosen). *Fixed part* = the part before the request, the same every time, "
+            "computed once and reused; *positions processed* counts only what is new per request.", ""]
+
+
+def scaling_section(tok) -> list[str]:
+    """How prompt size grows with the number of functions N, from per-function costs over the BFCL functions."""
+    exs = load_examples()
+    fns = list({f["name"]: f for e in exs for f in e["functions"]}.values())
+    specs = [schema.normalize(f) for f in fns]
+    n = lambda t: len(encode(tok, t))  # noqa: E731
+    med = statistics.median
+    one = med([n(f"A. {schema.render(s)}\n") for s in specs])
+    brief = med([n(f"A. {schema.brief(s)}\n") for s in specs])
+    par = med([n(params_turn(tok, f)) for f in fns])
+    q = sample(exs, QUICK_CHECK_PER_CATEGORY)
+    fix1 = med([n(one_stage_prompt(tok, e["query"], ["none"])) for e in q])
+    fix2 = med([n(build_prompt(tok, e["query"], ["none"])) for e in q])
+    fixl = med([n(build_prompt(tok, e["query"], [], learned=True)) for e in q])
+    rows = [[str(k), f"{fix1 + one * k:,.0f}", f"{fix2 + brief * k + par:,.0f}", f"{fixl:,.0f}"]
+            for k in (1, 2, 4, 10, 25, 100)]
+    return ["### Prompt size vs number of functions", "",
+            f"Median cost per function over the {len(specs)} distinct BFCL `multiple`/`irrelevance` functions: "
+            f"**{one:g} tokens** in the one-stage prompt (signature + parameter descriptions; `full-json` is the "
+            f"same), **{brief:g} tokens** in the two-stage decision prompt (name + description), and **{par:g} "
+            f"tokens** once for the chosen function's parameter JSON. Fixed part (instruction, chat markers, request): "
+            f"{fix1:g} one stage, {fix2:g} two stage, {fixl:g} learned. So with N functions: one stage ≈ "
+            f"{fix1:g} + {one:g}·N; two stage ≈ {fix2 + par:g} + {brief:g}·N; learned ≈ {fixl:g}, whatever N is.", "",
+            table(["Functions N", "One stage / full-json", "Two stage (decision + parameters)",
+                   "Learned (fixed set)"], rows), "",
+            "Two stage is smaller from about 2 functions on; with 1 function the parameter JSON costs more than one "
+            "signature line. Letters limit the two-stage list to 25 functions plus `none`. The learned prompt "
+            "doesn't grow, but the model has to be retrained whenever a function is added or changed, and works "
+            "only on the functions it was trained on.", ""]
+
+
 def pct(x: float) -> str:
     return f"{100 * x:.0f}%"
 
@@ -138,6 +311,9 @@ def main():
           "(added only when a function is chosen).", "",
           table(["Tokenizer", "One stage", "Two stage: decision", "Two stage: parameters", "Two stage: total",
                  "Decision prompt vs one stage"], rows), ""]
+    L += prompt_example(AutoTokenizer.from_pretrained(models.hf_id(bases[0])))
+    for b in bases:
+        L += prompt_read(AutoTokenizer.from_pretrained(models.hf_id(b)), b)
 
     hdr = ["Model", "Approach", "Right function (multiple)", "Fully correct call (multiple)",
            "Valid output (multiple)", "Declines correctly (irrelevance)", "Time per request (median)",
@@ -156,6 +332,10 @@ def main():
           "mixed training data.", "", table(hdr, rows), "",
           "*Positions* = token positions the model processes per request; *valid* = parsed and schema-valid. With "
           f"{QUICK_CHECK_PER_CATEGORY} requests per category one request is {100 // QUICK_CHECK_PER_CATEGORY} points.", ""]
+
+    for b in bases:
+        L += fixed_set_section(AutoTokenizer.from_pretrained(models.hf_id(b)), b)
+        L += scaling_section(AutoTokenizer.from_pretrained(models.hf_id(b)))
 
     text = "\n".join(L)
     Path("outputs/report.md").write_text("# Results\n\n" + text + "\n")

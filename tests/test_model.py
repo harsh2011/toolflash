@@ -90,3 +90,20 @@ def test_all_decoders_agree_on_the_trained_adapter():
         for mode in ["cache", "cache+spec", "json+spec"]:
             c = tc.call(q, mode=mode)
             assert (c.tool, c.arguments) == (ref.tool, ref.arguments), (q, mode)
+
+
+@pytest.mark.model
+def test_learned_adapter_needs_no_function_list():
+    """A learned-set adapter picks the right tool and valid arguments from the request alone."""
+    from tool_caller.model import ToolCaller
+
+    adapter = Path(default_adapter() + "-learned")
+    if not (adapter / "adapter_config.json").exists():
+        pytest.skip(f"needs a learned-set adapter at {adapter} (configs/learned.yaml)")
+    tc = ToolCaller.load(str(adapter))
+    tc.model = tc.model.float()
+    for q, tool in [("What is 17.5% of 2,340?", "calculator"), ("temperature in Oslo tomorrow", "get_weather"),
+                    ("hi there", "none")]:
+        c = tc.call(q, mode="learned")
+        assert c.tool == tool and c.valid, (q, c.tool, c.arguments, c.errors)
+        assert c.stats["positions"] < 120  # no function list, no parameter JSON

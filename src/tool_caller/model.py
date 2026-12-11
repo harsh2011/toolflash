@@ -47,7 +47,7 @@ from .tools import NONE, TOOLS, execute, validate_args
 
 TOOL_ORDER = [*TOOLS, NONE]  # default option order at inference
 END = "<end>"
-MODES = ["full-json", "multipass", "cache", "cache+spec", "json+spec"]
+MODES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]
 DEFAULT_MODE = "cache+spec"
 MAX_VALUE_TOKENS = 64
 MAX_JSON_TOKENS = 160
@@ -67,6 +67,12 @@ PARAMS_PROMPT = ("Parameters of {name}:\n{params}\n\n"
                  "Write its arguments for the request as one JSON object: {{<parameter>: <value>, ...}}.")
 
 
+# Learned function set (mode "learned", needs an adapter trained with `prompt: learned`): the prompt has no function
+# list and no parameter JSON; the model has learned the fixed set in training. It writes the function's name (scored
+# over the known names), then its arguments as JSON on the next line (structure written by code, as in cache+spec).
+LEARNED_PROMPT = ("You are a tool-calling model for a fixed set of tools. Write the name of the tool for the user's "
+                  "request, or none, then its arguments as one JSON object on the next line. Write nothing else.")
+
 FULL_JSON_PROMPT = (
     "You are a tool-calling model. Pick the tool for the user's request and reply with one JSON object: "
     '{"name": <tool name>, "arguments": {<argument name>: <value>, ...}}. If no tool fits, use the name "none". '
@@ -76,9 +82,11 @@ FULL_JSON_PROMPT = (
 
 # ---- prompt and segmentation (shared by training and inference) ---------------------------------------
 
-def build_chat(query: str, tools: list, full_json: bool = False) -> list[dict[str, str]]:
+def build_chat(query: str, tools: list, full_json: bool = False, learned: bool = False) -> list[dict[str, str]]:
     """Decision prompt: tools listed with letters, name and description only (the function decision is a letter).
     `full_json`: tools listed by name with their full parameter signatures, asking for {"name", "arguments"}."""
+    if learned:  # no function list: the model knows the fixed set
+        return [{"role": "system", "content": LEARNED_PROMPT}, {"role": "user", "content": f"Request: {query}"}]
     specs = schema.normalize_all(tools)
     if full_json:
         listing = "\n".join(f"- {schema.render(t)}" for t in specs)
@@ -96,8 +104,15 @@ def _template(tok, chat: list[dict], generation_prompt: bool) -> str:
         return tok.apply_chat_template(chat, tokenize=False, add_generation_prompt=generation_prompt)
 
 
-def build_prompt(tok, query: str, tools: list, full_json: bool = False) -> str:
-    return _template(tok, build_chat(query, tools, full_json), True)
+def build_prompt(tok, query: str, tools: list, full_json: bool = False, learned: bool = False) -> str:
+    return _template(tok, build_chat(query, tools, full_json, learned), True)
+
+
+def learned_options(tok, specs: list[dict]) -> list[list[int]]:
+    """Learned mode: the token sequence that names each function. A function name is followed by a newline (its
+    JSON comes next); `none` ends the answer. The newline also keeps names prefix-free (`get` vs `get_time`)."""
+    return [encode(tok, s["name"]) + [tok.eos_token_id] if s["name"] == NONE else encode(tok, s["name"] + "\n")
+            for s in specs]
 
 
 def params_turn(tok, tool) -> str:
@@ -141,11 +156,18 @@ def encode(tok, text: str) -> list[int]:
     return tok(text, add_special_tokens=False)["input_ids"]
 
 
-def target_ids(tok, tools: list, tool, args: dict) -> tuple[list[int], list[bool]]:
+def target_ids(tok, tools: list, tool, args: dict, learned: bool = False) -> tuple[list[int], list[bool]]:
     """Training sequence after the decision prompt, and which tokens are targets: the letter (target), the
-    parameter turn (prompt, written by code), each answer segment tokenized on its own (targets), end-of-turn."""
+    parameter turn (prompt, written by code), each answer segment tokenized on its own (targets), end-of-turn.
+    `learned`: the function's name instead of the letter, and no parameter turn (all targets)."""
     spec = schema.normalize(tool)
     names = [schema.normalize(t)["name"] for t in tools]
+    if learned:
+        specs = schema.normalize_all(tools)
+        ids = learned_options(tok, specs)[names.index(spec["name"])]
+        if spec["name"] != NONE:
+            ids = ids + [i for _, text in answer_segments(spec, args) for i in encode(tok, text)] + [tok.eos_token_id]
+        return ids, [True] * len(ids)
     ids, is_target = [letter_token_ids(tok)[names.index(spec["name"])]], [True]
     if spec["name"] == NONE:
         return ids + [tok.eos_token_id], is_target + [True]
@@ -377,6 +399,8 @@ class ToolCaller:
             call = self._call_json_spec(query, specs)
         elif mode == "multipass":
             call = self._call_schema(query, specs, _MultipassBackend(self, query, specs))
+        elif mode == "learned":
+            call = self._call_schema(query, specs, _CachedBackend(self, query, specs, speculative=True, learned=True))
         else:
             call = self._call_schema(query, specs, _CachedBackend(self, query, specs, speculative=mode == "cache+spec"))
         spec = next((t for t in specs if t["name"] == call.tool), None)
@@ -404,17 +428,17 @@ class ToolCaller:
         self._prefixes.clear()
         self._seen.clear()
 
-    def _start(self, query: str, specs: list[dict]) -> tuple[_CachedRun, int]:
+    def _start(self, query: str, specs: list[dict], learned: bool = False) -> tuple[_CachedRun, int]:
         """A run with the prompt queued. The fixed part of the prompt (everything up to "Request:") is cached
         once a tool set is seen a second time, and later requests start from a copy of that cache."""
         run = _CachedRun(self.model, self.device)
-        prompt_ids = encode(self.tok, build_prompt(self.tok, query, specs))
-        key = schema.key(specs)
+        prompt_ids = encode(self.tok, build_prompt(self.tok, query, specs, learned=learned))
+        key = schema.key(specs) + ("learned" if learned else "")
         self._seen[key] += 1
         reused = 0
         if self._seen[key] >= 2:
             if key not in self._prefixes:
-                text = build_prompt(self.tok, "QUERY", specs)
+                text = build_prompt(self.tok, "QUERY", specs, learned=learned)
                 fixed = encode(self.tok, text[: text.index("Request:") + len("Request:")])
                 out = self.model(input_ids=torch.tensor([fixed], device=self.device), use_cache=True, logits_to_keep=1)
                 self._prefixes[key] = (fixed, out.past_key_values)
@@ -469,14 +493,20 @@ class ToolCaller:
     # ---- schema-guided: multipass, cache, cache+spec --------------------------------------------------
 
     def _call_schema(self, query: str, specs: list[dict], be) -> ToolCall:
-        tool_p = self._tool_probs(be.logits(), specs)
-        tool = max(tool_p, key=tool_p.get)
-        spec = next(t for t in specs if t["name"] == tool)
+        if getattr(be, "learned", False):  # the function's name, scored over the known names (pushed by choose)
+            k, probs = be.choose(learned_options(self.tok, specs))
+            tool_p = {t["name"]: round(p, 6) for t, p in zip(specs, probs)}
+            spec = specs[k]
+            tool = spec["name"]
+        else:
+            tool_p = self._tool_probs(be.logits(), specs)
+            tool = max(tool_p, key=tool_p.get)
+            spec = next(t for t in specs if t["name"] == tool)
+            be.push([self.letter_ids[specs.index(spec)]])
+            if tool != NONE:  # stage 2: only the chosen function's parameter JSON is added to the context
+                be.push(encode(self.tok, params_turn(self.tok, spec)))
         call = ToolCall(tool=tool, tool_probabilities=tool_p, arguments={})
         be.tool = spec
-        be.push([self.letter_ids[specs.index(spec)]])
-        if tool != NONE:  # stage 2: only the chosen function's parameter JSON is added to the context
-            be.push(encode(self.tok, params_turn(self.tok, spec)))
         if tool == NONE:
             call.stats = be.stats()
             return call
@@ -733,9 +763,9 @@ class _CachedBackend:
     """cache / cache+spec: one cache per request; structure queued and fed in chunks; options decided where
     they branch; with `speculative`, value tokens guessed from the query and checked several per call."""
 
-    def __init__(self, tc: ToolCaller, query: str, specs: list[dict], speculative: bool):
-        self.tc, self.query, self.specs, self.speculative = tc, query, specs, speculative
-        self.run, self.reused = tc._start(query, specs)
+    def __init__(self, tc: ToolCaller, query: str, specs: list[dict], speculative: bool, learned: bool = False):
+        self.tc, self.query, self.specs, self.speculative, self.learned = tc, query, specs, speculative, learned
+        self.run, self.reused = tc._start(query, specs, learned)
         self.tool: dict | None = None  # set by the walk once the function is decided
         self.sources: list[str] = []
 

@@ -25,7 +25,7 @@ from .data import ToolExample, load
 from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
 
 
-def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], list[int]]:
+def featurize(tok, ex: ToolExample, rng: random.Random, learned: bool = False) -> tuple[list[int], list[int]]:
     """(full sequence ids, positions of target tokens; the first one is the tool letter).
 
     Built-in examples: the three built-in tools in random order. Examples with their own functions (BFCL-style):
@@ -39,8 +39,10 @@ def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], list
         tools = list(TOOL_ORDER)
         rng.shuffle(tools)
         tool = ex.tool
-    prompt = tok(build_prompt(tok, ex.query, tools), add_special_tokens=False)["input_ids"]
-    ans, is_target = target_ids(tok, tools, tool, ex.arguments)
+    if learned:  # fixed set, always in the same order: the prompt has no function list
+        tools = list(TOOL_ORDER)
+    prompt = tok(build_prompt(tok, ex.query, tools, learned=learned), add_special_tokens=False)["input_ids"]
+    ans, is_target = target_ids(tok, tools, tool, ex.arguments, learned)
     return prompt + ans, [len(prompt) + i for i, t in enumerate(is_target) if t]
 
 
@@ -97,10 +99,11 @@ def train(cfg: TrainConfig) -> Path:
 
     step, t0, history = 0, time.time(), []
     if eval_ex:
-        history.append({"step": 0, **quick_eval(model, tok, eval_ex)})
+        history.append({"step": 0, **quick_eval(model, tok, eval_ex, "learned" if cfg.prompt == "learned" else "cache+spec")})
         print("eval", history[-1], flush=True)
     for epoch in range(cfg.epochs):
-        feats = [f for f in (featurize(tok, ex, rng) for ex in train_ex) if len(f[0]) <= cfg.max_seq_len]
+        learned = cfg.prompt == "learned"
+        feats = [f for f in (featurize(tok, ex, rng, learned) for ex in train_ex) if len(f[0]) <= cfg.max_seq_len]
         order = sorted(range(len(feats)), key=lambda i: len(feats[i][0]) + rng.random() * 20)
         batches = [order[i : i + cfg.batch_size] for i in range(0, len(order), cfg.batch_size)]
         rng.shuffle(batches)
@@ -122,7 +125,7 @@ def train(cfg: TrainConfig) -> Path:
                           f"{time.time() - t0:.0f}s", flush=True)
                     run_loss, run_n, run_correct, run_seen = 0.0, 0, 0, 0
         if eval_ex:
-            history.append({"step": step, "epoch": epoch, **quick_eval(model, tok, eval_ex)})
+            history.append({"step": step, "epoch": epoch, **quick_eval(model, tok, eval_ex, "learned" if cfg.prompt == "learned" else "cache+spec")})
             print("eval", history[-1], flush=True)
 
     model.save_pretrained(out)
@@ -133,11 +136,11 @@ def train(cfg: TrainConfig) -> Path:
     return out
 
 
-def quick_eval(model, tok, examples) -> dict:
+def quick_eval(model, tok, examples, mode: str = "cache+spec") -> dict:
     from .evaluate import evaluate
 
     model.eval()
     try:
-        return evaluate(ToolCaller(model, tok), examples, verbose=False)["summary"]
+        return evaluate(ToolCaller(model, tok), examples, verbose=False, mode=mode)["summary"]
     finally:
         model.train()
