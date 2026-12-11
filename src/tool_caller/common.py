@@ -131,6 +131,7 @@ class TrainConfig:
     lora_alpha: int = 32
     lora_dropout: float = 0.05
     lora_targets: list[str] = field(default_factory=list)  # empty = models.lora_targets() (registry or auto)
+    max_seq_len: int = 1024    # longer training sequences are skipped
     eval_limit: int = 100
     log_every: int = 10
 

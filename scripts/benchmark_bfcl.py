@@ -10,7 +10,7 @@ function, no unknown arguments, every gold argument matching one of its accepted
 case-insensitively, ignoring spaces and punctuation; ints accepted for floats), and an optional argument only
 left out where the gold answer allows it.
 
-Run:  uv run python scripts/benchmark_bfcl.py --quick-check     # 20 + 20 requests, ~3 min
+Run:  uv run python scripts/benchmark_bfcl.py --quick-check     # 50 + 50 requests
       uv run python scripts/benchmark_bfcl.py                   # all 440 requests, ~25 min
       options: [--model qwen3-0.6b | qwen3.5-0.8b | <HF id> | outputs/<base>-lora] [--limit N] [--modes ...]
                [--dtype ...]; results in outputs/bfcl/<model>/
@@ -34,6 +34,7 @@ from tool_caller.model import MODES, ToolCaller
 from tool_caller.tools import NONE
 
 REPO = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
+QUICK_CHECK_PER_CATEGORY = 50  # quick check: 50 `multiple` + 50 `irrelevance` requests
 FILES = ["BFCL_v3_multiple.json", "possible_answer/BFCL_v3_multiple.json", "BFCL_v3_irrelevance.json"]
 DATA = Path("data/bfcl")
 
@@ -54,7 +55,7 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def sample(exs: list[dict], limit: int) -> list[dict]:
-    """Fixed sample of `limit` requests per category (the quick check uses limit=20)."""
+    """Fixed sample of `limit` requests per category (the quick check uses QUICK_CHECK_PER_CATEGORY)."""
     rng = random.Random(0)
     return [e for c in ("multiple", "irrelevance") for e in rng.sample([x for x in exs if x["category"] == c], limit)]
 
@@ -130,7 +131,7 @@ def main():
                          f"default: $TOOL_CALLER_BASE, else {models.DEFAULT_BASE}")
     ap.add_argument("--limit", type=int, default=0, help="requests per category (0 = all)")
     ap.add_argument("--quick-check", action="store_true",
-                    help="quick check: a fixed sample of 20 requests per category (40 total, ~3 min on a Mac), "
+                    help="quick check: a fixed sample of 50 requests per category (100 total), "
                          "saved to outputs/bfcl/<model>/quick_check.json")
     ap.add_argument("--modes", nargs="+", default=MODES)
     ap.add_argument("--out", help="default: outputs/bfcl/<model>/results.json (quick_check.json with --quick-check)")
@@ -140,7 +141,7 @@ def main():
     a = ap.parse_args()
     a.model = a.model or models.default_base()
     if a.quick_check:
-        a.limit = a.limit or 20
+        a.limit = a.limit or QUICK_CHECK_PER_CATEGORY
     a.out = a.out or f"outputs/bfcl/{models.short_name(a.model)}/{'quick_check' if a.quick_check else 'results'}.json"
 
     exs = load_examples()

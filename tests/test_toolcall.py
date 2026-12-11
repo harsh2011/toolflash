@@ -298,3 +298,39 @@ def test_model_selection():
     assert models.hf_id("org/some-model") == "org/some-model"          # any HF id or folder passes through
     assert models.short_name("Qwen/Qwen3.5-0.8B") == "qwen3.5-0.8b"
     assert models.default_adapter("qwen3-0.6b") == "outputs/qwen3-0.6b-lora"
+
+
+def test_training_example_with_its_own_functions():
+    """BFCL-style training examples: their functions in random order, `none` last, gold function's arguments."""
+    import random
+
+    from transformers import AutoTokenizer
+
+    from tool_caller.data import ToolExample
+    from tool_caller.train import featurize
+
+    tok = AutoTokenizer.from_pretrained(hf_id())
+    fns = [{"name": "get_time", "description": "Time in a city.",
+            "parameters": {"type": "dict", "required": ["city"], "properties": {"city": {"type": "string"}}}},
+           {"name": "add", "description": "Add numbers.",
+            "parameters": {"type": "dict", "required": ["a", "b"],
+                           "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}}}}]
+    ids, targets = featurize(tok, ToolExample("2 plus 3?", "add", {"a": 2, "b": 3}, "test", fns), random.Random(0))
+    text = tok.decode(ids)
+    assert text.index("none:") > max(text.index("add:"), text.index("get_time:"))   # none listed last
+    assert '{"a": 2, "b": 3}' in tok.decode([ids[t] for t in targets[1:]])          # arguments are targets
+    ids, targets = featurize(tok, ToolExample("hello", "none", {}, "test", fns), random.Random(0))
+    assert len(targets) == 2                                                          # letter + end of turn
+
+
+def test_bfcl_answer_picking():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
+    from build_mix_data import pick
+
+    assert pick(["", "x"]) == "x"                       # "" = may be omitted; take the first real value
+    assert pick([""]) == ""
+    assert pick([{"size": ["large", "L"], "note": [""]}]) == {"size": "large"}
+    assert pick([{"temp": 0.5}]) == {"temp": 0.5}       # nested value given directly

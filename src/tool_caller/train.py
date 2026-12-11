@@ -26,11 +26,21 @@ from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
 
 
 def featurize(tok, ex: ToolExample, rng: random.Random) -> tuple[list[int], list[int]]:
-    """(full sequence ids, positions of target tokens; the first one is the tool letter)."""
-    tools = list(TOOL_ORDER)
-    rng.shuffle(tools)
+    """(full sequence ids, positions of target tokens; the first one is the tool letter).
+
+    Built-in examples: the three built-in tools in random order. Examples with their own functions (BFCL-style):
+    those functions in random order, then `none` last, as at inference."""
+    if ex.functions:
+        fns = list(ex.functions)
+        rng.shuffle(fns)
+        tools = fns + ["none"]
+        tool = next((f for f in fns if f["name"] == ex.tool), "none")
+    else:
+        tools = list(TOOL_ORDER)
+        rng.shuffle(tools)
+        tool = ex.tool
     prompt = tok(build_prompt(tok, ex.query, tools), add_special_tokens=False)["input_ids"]
-    ans, is_target = target_ids(tok, tools, ex.tool, ex.arguments)
+    ans, is_target = target_ids(tok, tools, tool, ex.arguments)
     return prompt + ans, [len(prompt) + i for i, t in enumerate(is_target) if t]
 
 
@@ -90,7 +100,7 @@ def train(cfg: TrainConfig) -> Path:
         history.append({"step": 0, **quick_eval(model, tok, eval_ex)})
         print("eval", history[-1], flush=True)
     for epoch in range(cfg.epochs):
-        feats = [featurize(tok, ex, rng) for ex in train_ex]
+        feats = [f for f in (featurize(tok, ex, rng) for ex in train_ex) if len(f[0]) <= cfg.max_seq_len]
         order = sorted(range(len(feats)), key=lambda i: len(feats[i][0]) + rng.random() * 20)
         batches = [order[i : i + cfg.batch_size] for i in range(0, len(order), cfg.batch_size)]
         rng.shuffle(batches)

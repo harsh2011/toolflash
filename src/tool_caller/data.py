@@ -19,13 +19,14 @@ from .tools import NONE
 @dataclass
 class ToolExample:
     query: str
-    tool: str  # calculator | get_weather | none
+    tool: str  # function name, or none
     arguments: dict[str, Any] = field(default_factory=dict)
-    kind: str = ""  # template family, for error analysis
+    kind: str = ""  # template family / source, for error analysis
+    functions: list[dict] = field(default_factory=list)  # the request's own function schemas; empty = built-in tools
 
     @classmethod
     def from_dict(cls, d: dict) -> "ToolExample":
-        return cls(d["query"], d["tool"], d.get("arguments") or {}, d.get("kind", ""))
+        return cls(d["query"], d["tool"], d.get("arguments") or {}, d.get("kind", ""), d.get("functions") or [])
 
 
 def split(templates: list, which: str) -> list:
