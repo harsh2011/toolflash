@@ -35,7 +35,23 @@ from toolflash.tools import NONE
 
 REPO = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
 QUICK_CHECK_PER_CATEGORY = 50  # quick check: 50 `multiple` + 50 `irrelevance` requests
-FILES = ["BFCL_v3_multiple.json", "possible_answer/BFCL_v3_multiple.json", "BFCL_v3_irrelevance.json"]
+# category -> (question file, gold-answer file or None). The quick check uses the first two.
+CATEGORIES = {
+    "multiple": ("BFCL_v3_multiple.json", "possible_answer/BFCL_v3_multiple.json"),
+    "irrelevance": ("BFCL_v3_irrelevance.json", None),
+    "simple": ("BFCL_v3_simple.json", "possible_answer/BFCL_v3_simple.json"),
+    "live_simple": ("BFCL_v3_live_simple.json", "possible_answer/BFCL_v3_live_simple.json"),
+    "live_multiple": ("BFCL_v3_live_multiple.json", "possible_answer/BFCL_v3_live_multiple.json"),
+    "java": ("BFCL_v3_java.json", "possible_answer/BFCL_v3_java.json"),
+    "javascript": ("BFCL_v3_javascript.json", "possible_answer/BFCL_v3_javascript.json"),
+    "live_irrelevance": ("BFCL_v3_live_irrelevance.json", None),
+}
+# every BFCL v3 category a single call can answer (not: parallel*, multi_turn*, and the executable / rest / sql
+# sets, which are not part of the AST leaderboard)
+ALL_CATEGORIES = ["simple", "java", "javascript", "multiple", "live_simple", "live_multiple", "irrelevance",
+                  "live_irrelevance"]
+DEFAULT_CATEGORIES = ["multiple", "irrelevance"]
+FILES = sorted({f for pair in CATEGORIES.values() for f in pair if f})
 DATA = Path("data/bfcl")
 
 
@@ -57,19 +73,30 @@ def read_jsonl(path: Path) -> list[dict]:
 def sample(exs: list[dict], limit: int) -> list[dict]:
     """Fixed sample of `limit` requests per category (the quick check uses QUICK_CHECK_PER_CATEGORY)."""
     rng = random.Random(0)
-    return [e for c in ("multiple", "irrelevance") for e in rng.sample([x for x in exs if x["category"] == c], limit)]
+    cats = [c for c in CATEGORIES if any(x["category"] == c for x in exs)]
+    cats.sort(key=lambda c: (c not in DEFAULT_CATEGORIES, DEFAULT_CATEGORIES.index(c) if c in DEFAULT_CATEGORIES else 0))
+    return [e for c in cats for e in rng.sample([x for x in exs if x["category"] == c], limit)]
 
 
-def load_examples() -> list[dict]:
+def load_examples(categories: list[str] | None = None) -> list[dict]:
     download()
-    gold = {r["id"]: r["ground_truth"][0] for r in read_jsonl(DATA / "possible_answer_BFCL_v3_multiple.json")}
     exs = []
-    for cat, f in [("multiple", "BFCL_v3_multiple.json"), ("irrelevance", "BFCL_v3_irrelevance.json")]:
+    for cat in categories or DEFAULT_CATEGORIES:
+        f, gf = CATEGORIES[cat]
+        gold = {r["id"]: r["ground_truth"][0] for r in read_jsonl(DATA / gf.replace("/", "_"))} if gf else {}
+        # upstream typo: question `live_multiple_1052-79-0` has its answer filed as `live_multiple_1052-279-0`,
+        # so fall back to the leading `<category>_<number>` of the id
+        by_prefix = {k.split("-")[0]: v for k, v in gold.items()}
         for r in read_jsonl(DATA / f):
             query = "\n".join(m["content"] for m in r["question"][0] if m["role"] == "user")
             exs.append({"id": r["id"], "category": cat, "query": query, "functions": r["function"],
-                        "gold": gold.get(r["id"])})
+                        "gold": gold.get(r["id"]) or by_prefix.get(r["id"].split("-")[0])})
     return exs
+
+
+def is_irrelevance(category: str) -> bool:
+    """irrelevance / live_irrelevance: no function fits, the right answer is to call none."""
+    return category.endswith("irrelevance")
 
 
 # ---- scoring -------------------------------------------------------------------------------------------
@@ -130,6 +157,8 @@ def main():
                     help=f"base short name ({', '.join(models.BASE_MODELS)}), HF id, or adapter folder; "
                          f"default: $TOOL_CALLER_BASE, else {models.DEFAULT_BASE}")
     ap.add_argument("--limit", type=int, default=0, help="requests per category (0 = all)")
+    ap.add_argument("--categories", nargs="+", default=DEFAULT_CATEGORIES, choices=list(CATEGORIES) + ["all"],
+                    help="BFCL categories to run (default: multiple irrelevance; `all`: " + " ".join(ALL_CATEGORIES) + ")")
     ap.add_argument("--quick-check", action="store_true",
                     help="quick check: a fixed sample of 50 requests per category (100 total), "
                          "saved to outputs/bfcl/<model>/quick_check.json")
@@ -138,15 +167,28 @@ def main():
     ap.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"],
                     help="float32 makes the speculative modes token-for-token exact (bfloat16 rounding can flip "
                          "uncertain tokens of an untrained model)")
+    ap.add_argument("--resume", action="store_true",
+                    help="continue a run that stopped: keep the rows already saved in --out and skip those requests")
     a = ap.parse_args()
     a.model = a.model or models.default_base()
     if a.quick_check:
         a.limit = a.limit or QUICK_CHECK_PER_CATEGORY
     a.out = a.out or f"outputs/bfcl/{models.short_name(a.model)}/{'quick_check' if a.quick_check else 'results'}.json"
 
-    exs = load_examples()
+    if "all" in a.categories:
+        a.categories = ALL_CATEGORIES
+    exs = load_examples(a.categories)
     if a.limit:
         exs = sample(exs, a.limit)
+    missing = [e["id"] for e in exs if e["gold"] is None and not is_irrelevance(e["category"])]
+    if missing:
+        raise SystemExit(f"no gold answer for {len(missing)} requests, e.g. {missing[:3]}")
+    rows = json.loads(Path(a.out).read_text()) if a.resume and Path(a.out).exists() else []
+    seen = {(x["id"], x["mode"]) for x in rows}
+    done = {e["id"] for e in exs if all((e["id"], m) in seen for m in a.modes)}
+    total = len(exs)
+    exs = [e for e in exs if e["id"] not in done]
+    print(f"{len(done)} requests already done, {len(exs)} to run", flush=True)
     tc = ToolCaller.load(a.model)
     if a.dtype == "float32":
         tc.model = tc.model.float()
@@ -154,7 +196,6 @@ def main():
     for m in a.modes:  # warm up every code path
         tc.call(exs[0]["query"], exs[0]["functions"] + [NONE], mode=m)
 
-    rows = []
     t_start = time.time()
     for n, e in enumerate(exs):
         tools = e["functions"] + [NONE]
@@ -162,18 +203,30 @@ def main():
             tc.reset_prefix_cache()  # every BFCL request has its own functions: no mode may reuse another's prompt
             sync(tc)
             t0 = time.perf_counter()
-            c = tc.call(e["query"], tools, mode=m)
+            try:
+                c = tc.call(e["query"], tools, mode=m)
+            except Exception as ex:  # noqa: BLE001 - e.g. more functions than letters (two-stage lists hold 25 + none)
+                sync(tc)
+                gold_tool = next(iter(e["gold"])) if e["gold"] else NONE
+                rows.append({"id": e["id"], "category": e["category"], "mode": m, "seconds": round(time.perf_counter() - t0, 4),
+                             "tool": NONE, "gold_tool": gold_tool, "tool_ok": False, "call_ok": False, "valid": False,
+                             "errors": [f"{type(ex).__name__}: {ex}"], "arguments": {}, "text": "", "tool_confidence": 0.0,
+                             "forward_calls": 0, "positions": 0, "failed": True})
+                continue
             sync(tc)
             dt = time.perf_counter() - t0
             gold_tool = next(iter(e["gold"])) if e["gold"] else NONE
             rows.append({
                 "id": e["id"], "category": e["category"], "mode": m, "seconds": round(dt, 4),
                 "tool": c.tool, "gold_tool": gold_tool, "tool_ok": c.tool == gold_tool,
-                "call_ok": (c.tool == NONE) if e["category"] == "irrelevance" else call_correct(c, e["gold"]),
+                "call_ok": (c.tool == NONE) if is_irrelevance(e["category"]) else call_correct(c, e["gold"]),
                 "valid": c.valid, "errors": c.errors, "arguments": c.arguments, "text": c.text,
                 "tool_confidence": c.tool_confidence, **c.stats})
         if n % 20 == 0:
-            print(f"{n + 1}/{len(exs)} requests, {time.time() - t_start:.0f}s", flush=True)
+            print(f"{len(done) + n + 1}/{total} requests, {time.time() - t_start:.0f}s", flush=True)
+        if n % 200 == 199:  # partial results survive a crash
+            Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(a.out).write_text(json.dumps(rows, ensure_ascii=False, default=str))
 
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(rows, indent=1, ensure_ascii=False, default=str))
@@ -182,26 +235,20 @@ def main():
 
 def summarize(rows: list[dict], modes: list[str]) -> None:
     n = len({x["id"] for x in rows})
-    print(f"\nBFCL v3, {n} requests, model output scored per mode")
-    hdr = "mode        multiple:tool  multiple:call  valid  irrelevance  | time(med)  calls  positions  gen.tok  accepted"
-    print(hdr)
+    cats = [c for c in CATEGORIES if any(x["category"] == c for x in rows)]
+    print(f"\nBFCL v3, {n} requests, model output scored per mode (right function / fully correct call; "
+          f"irrelevance: declined)")
+    print(f"{'mode':11}" + "".join(f"{c:>22}" for c in cats) + "   time(med)  calls")
+    pct = lambda xs, k: 100 * sum(x[k] for x in xs) / max(len(xs), 1)  # noqa: E731
     for m in modes:
         r = [x for x in rows if x["mode"] == m]
-        mu = [x for x in r if x["category"] == "multiple"]
-        ir = [x for x in r if x["category"] == "irrelevance"]
-        pct = lambda xs, k: 100 * sum(x[k] for x in xs) / max(len(xs), 1)  # noqa: E731
-        dr, ac = sum(x.get("drafted", 0) for x in r), sum(x.get("accepted", 0) for x in r)
-        gen = [x["generated_tokens"] for x in r if "generated_tokens" in x]
-        print(f"{m:11} {pct(mu, 'tool_ok'):12.1f}% {pct(mu, 'call_ok'):12.1f}% {pct(mu, 'valid'):5.1f}% "
-              f"{pct(ir, 'call_ok'):10.1f}%  | {statistics.median(x['seconds'] for x in r):7.3f}s "
-              f"{statistics.mean(x['forward_calls'] for x in r):6.1f} {statistics.mean(x['positions'] for x in r):9.0f} "
-              f"{statistics.mean(gen) if gen else 0:8.1f}  {f'{ac}/{dr}' if dr else '-'}")
-    print("\nper category: median time / mean calls")
-    for cat in ("multiple", "irrelevance"):
-        print(" ", cat, "  ".join(
-            f"{m} {statistics.median(x['seconds'] for x in rows if x['mode'] == m and x['category'] == cat):.3f}s/"
-            f"{statistics.mean(x['forward_calls'] for x in rows if x['mode'] == m and x['category'] == cat):.1f}"
-            for m in modes))
+        cells = []
+        for c in cats:
+            xs = [x for x in r if x["category"] == c]
+            cells.append(f"{pct(xs, 'call_ok'):.1f}%" if is_irrelevance(c)
+                         else f"{pct(xs, 'tool_ok'):.1f}% / {pct(xs, 'call_ok'):.1f}%")
+        print(f"{m:11}" + "".join(f"{x:>22}" for x in cells) +
+              f"   {statistics.median(x['seconds'] for x in r):7.3f}s {statistics.mean(x['forward_calls'] for x in r):6.1f}")
 
 
 if __name__ == "__main__":

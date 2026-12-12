@@ -9,6 +9,7 @@ same BFCL request, `multiple_107`:
 **Contents**
 
 1. [`full-json`](#1-full-json): one stage, the model writes everything
+   (and [`full+spec`](#1b-fullspec): the same, with speculative decoding)
 2. [`multipass`](#2-multipass): two stages, code writes the structure, no cache
 3. [`cache`](#3-cache): as `multipass`, with one cache
 4. [`cache+spec`](#4-cachespec) (default): as `cache`, with speculative decoding
@@ -57,6 +58,30 @@ stops when the JSON object is complete. An answer without a JSON object counts a
 
 > The *one-stage* prompt in the README's prompt-size table is this listing with letters instead of dashes: the
 > format `multipass`, `cache`, `cache+spec` and `json+spec` used before the two-stage change.
+
+---
+
+## 1b. `full+spec`
+
+`full-json` with [speculative decoding](#speculative-decoding): the same one-stage prompt and the same answer
+(`{"name": ..., "arguments": {...}}`, written by the model, greedily), but the code guesses ahead and checks
+several tokens per call. The text is exactly that of plain greedy generation, so accuracy is `full-json`'s.
+
+What is guessed (`_full_draft` in `src/model.py`):
+
+- **the opening** `{"name": "`, then **the function name**: the rest of the name that every function starting with
+  what was written shares (the names are in the prompt), and once it is unique, the joint
+  `", "arguments": {"` and the first key;
+- **the arguments**, as in `json+spec`: the next key in schema order, the closing brace, and values from the query.
+
+```
+feed prompt + guess [{"name": "]                       → accepted
+feed [...]         + guess [calculate_density", "arguments": {"mass": ]   → accepted up to the value
+feed [4]           + guess [5· kg]                      → 45, ...
+```
+
+There is no function letter and no second stage, so the whole prompt (every function's parameters) is read, as in
+`full-json`; only the number of model calls drops (24 → about 7 on Qwen3.5-9B).
 
 ---
 
@@ -130,10 +155,38 @@ model is only asked what depends on the request:
 | Parameter kind | Who / how | Guarantee |
 |---|---|---|
 | Required key | code writes it | always present |
-| Optional key | model decides at the token where "next key" and "close" branch (`, "unit": ` vs `}`) | only known keys, schema order |
-| String | model generates until a token starting with `"` | no quotes inside |
+| Optional key | model decides at the token where "next key" and "close" branch (`], "unit":` vs `]}`); a key it passed over stays available | only known keys, each once |
+| String | model generates until a token containing an unescaped `"` (`",`, `"}`, or merged: `.",`) | no quotes inside |
 | Number, array, object | model generates until `,` or `}` outside brackets | parsed with `json.loads` |
-| Enum, boolean | model scores the allowed values (`true` vs `false`) | always an allowed value |
+| Enum, boolean | model scores the allowed values (`true` vs `false`; `"Comedy"` vs `"Comedy-drama"`: "end" = every closing-quote token) | always an allowed value |
+
+**Which key comes next.** The candidates are the parameters not written yet, in schema order, up to and including
+the first required one, plus "close" once no required parameter is left. A required parameter with nothing optional
+before it is written without a decision (no model call). An optional parameter the model passed over stays a
+candidate, so the model can write keys in its own order: for *"red shoes in size 8"* it writes `category` first and
+then `color`, where a strict schema order put `"red"` into `brand`.
+
+**Where the code stops.** Four rules keep the code-written text in the tokens the model itself would write
+(`boundary_text`, `string_end`, `_open_string` and the `pending` text in `_call_schema`, `src/model.py`):
+
+1. **The code stops at `":`; the model writes the space and what follows.** The tokenizer attaches the space to
+   the first token of every value: ` [`, ` true`, ` null`, ` -` of a negative number, ` "` of a string, and for a
+   string that starts with punctuation ` "#`, ` "/`, ` "(`, ` "$`, ` ""` (empty). Writing `": ` or `": "` forced the
+   wrong token: `{"pointA": 3}` instead of `[3, 4]` (README, section 3.2), `"b": 11` instead of `-11`, `"123"`
+   instead of `"#123"`. For a string parameter the first token is the most likely one that starts with ` "`, so
+   the value is still always a string. With speculation (`cache+spec`) the plain ` "` (strings) or ` ` (numbers)
+   is guessed and checked in the call that is made anyway, so this costs no extra call in the usual case.
+2. **The token that ends a value is not fed.** Its value part (`]` of `],`, `.` of `.",`) is written together
+   with the next boundary and the whole boundary is tokenized at once, so the model chooses between `],` and
+   `]}`. Before, the code fed a lone `]` (a token the model never writes there) and asked `,` vs `}` after it:
+   the model almost always closed the object, so optional parameters after an array were dropped
+   (`significance_level`: 0.002 to include, 0.89 now).
+3. **A string ends at the first unescaped quote anywhere in a token**, not only at a token starting with `"`.
+   Otherwise `."` was taken as text: `"Liverpool F.C.\", \"include_stats"`.
+4. **String enums never feed the closing quote either.** Where one option ends and a longer one goes on
+   (`Comedy` / `Comedy-drama`), "end" is scored as the total probability of all tokens that start with a quote
+   (`",` `"}` ...). Feeding a lone `"` made the model close the object afterwards (`cast` dropped after `genre`:
+   0.0005 to include, 0.9999 now) and made `-drama` look likelier than the end of the string.
 
 Each value token and each optional-key decision is a fresh forward pass over the whole sequence, both prompts
 included. For the example: **8 calls, 911 positions processed**.
@@ -256,9 +309,9 @@ same cache right after the name. As in [`cache+spec`](#4-cachespec), the code wr
 model fills the values, and each value is guessed from the request and checked several tokens per call with
 [speculative decoding](#speculative-decoding).
 
-**Training.** `configs/learned.yaml` (`prompt: learned`), otherwise as in [fine-tuning](#fine-tuning): the same
-500 built-in examples, with everything after the prompt as the target (name, JSON, end of turn). Sequences are
-about 100 tokens instead of about 190, so training is about 2× faster.
+**Training.** `toolflash train --config configs/tools.yaml --prompt learned`, otherwise as in
+[fine-tuning](#fine-tuning): the tools examples, with everything after the prompt as the target (name, JSON,
+end of turn). Sequences are about 100 tokens instead of about 190, so training is about 2× faster.
 
 **Limits.** It works only on the functions it was trained on, and adding or changing one means retraining. It
 can't be measured on BFCL, so it is tested on held-out requests for the same functions.
@@ -298,10 +351,8 @@ guessing modes match plain decoding exactly, so the benchmark and the eval run i
 
 ### Fine-tuning
 
-Produces the LoRA adapters for the fine-tuned two-stage runs (and, with its own prompt, for
-[`learned`](#6-learned)). Training uses the two-stage format, on synthetic requests for the two built-in tools
-(`src/data.py`), and for the mixed adapter also on real BFCL requests with their own functions
-(`src/scripts/build_mix_data.py`):
+Produces the LoRA adapters for the fine-tuned two-stage runs (and, with `--prompt learned`, for
+[`learned`](#6-learned)). Training uses the two-stage format:
 
 ```
 [stage 1 prompt: calculator, get_weather, none]  →  A                                   ← target
@@ -309,24 +360,38 @@ Produces the LoRA adapters for the fine-tuned two-stage runs (and, with its own 
                                                   →  {"expression": "2340 * 17.5 / 100"}  ← target
 ```
 
-- **Loss:** the letter, the argument tokens and the end of turn.
+**Three configs**, one per kind of training data (`toolflash train --config …`; adapter in
+`outputs/<base>-lora-<config>`):
+
+| Config | Data | Examples | Steps | Held-out set | Time |
+|---|---|---|---|---|---|
+| `configs/tools.yaml` | your tools: a fixed set you define (now the built-in calculator and get_weather, `src/tools/tools.json`), synthetic requests from `toolflash build-data` | 1,400 of `data/train.jsonl` | 175 | `data/eval.jsonl` (60) | 13 min |
+| `configs/bfcl_s.yaml` | BFCL small: 600 requests with a fitting function + 400 where none fits | 1,000 | 125 | `data/eval_bfcl.jsonl` (100) | 21 min |
+| `configs/bfcl_f.yaml` | BFCL full: every remaining usable request, 1,072 + 827 | 1,899 | 237 | `data/eval_bfcl.jsonl` (100) | 37 min |
+
+All three: 1 epoch, batch 8, learning rate 3e-4 with warmup and cosine decay, LoRA rank 16. Times: Qwen3.5-0.8B
+on an M4 Pro, PyTorch, including the held-out checks. A few sequences over 1,024 tokens are skipped.
+
+- **Loss:** cross-entropy on the letter, the argument tokens and the end of turn.
+- **Checked while training** (printed and saved in the adapter's `history.json`):
+  - every `log_every` steps: the training loss, the tool accuracy, and the **KL divergence to the base model** on
+    the latest batch;
+  - every `eval_every` steps and at the end: the **held-out loss** and **KL to the base model** on the held-out
+    set; at the start and end also full tool calls on it, as at inference.
+
+  KL is KL(fine-tuned ‖ base) per answer token, the base being the same model with the LoRA adapter switched off
+  (`disable_adapter()`), both without dropout. It is 0 at the start, because LoRA starts as a no-op, and shows
+  how far training has moved the answer distribution away from the untrained model. A held-out loss that stops
+  falling while KL keeps growing means the model is moving away from the base without getting better.
 - **Tool order** is reshuffled every epoch, so the letter has to be read, not memorized.
 - **Adapters (LoRA rank 16):** every linear layer except the LM head. For a model in the registry the list can
   be given explicitly; for other models it is found automatically.
-- **Mixed data** (`src/scripts/build_mix_data.py` → `data/train_mix.jsonl`): 400 built-in examples, 600 BFCL
-  `live_simple`/`live_multiple` requests with their functions, gold function and arguments (first accepted value
-  per argument, checked against the schema), and 400 BFCL `live_irrelevance` requests labelled `none`. In these
-  examples the functions are shuffled and `none` is listed last, as at inference. Requests that share a function
-  name or a query with the benchmark (`multiple`, `irrelevance`) are dropped. BFCL `simple` isn't used: 255 of
-  its 400 requests share a function with `multiple`, and 97 share the exact query.
+- **BFCL data** (`src/scripts/build_bfcl_data.py`): BFCL `live_simple`/`live_multiple` requests with their own
+  functions, gold function and arguments (first accepted value per argument, checked against the schema), and
+  BFCL `live_irrelevance` requests labelled `none`. The functions are shuffled and `none` is listed last, as at
+  inference. Requests that share a function name or a query with the benchmark (`multiple`, `irrelevance`) are
+  dropped: 1,132 usable requests with a fitting function and 867 without remain. 60 + 40 of them are held out
+  first as the validation set (`data/eval_bfcl.jsonl`); the small and full sets come from the rest. BFCL
+  `simple` isn't used: 255 of its 400 requests share a function with `multiple`, and 97 share the exact query.
 - **MLX was tested and not adopted:** on the real training batches it was no faster for Qwen3-0.6B (about
   2.5–3.2 s per step vs 2–3 s in PyTorch) and about 75× slower for Qwen3.5-0.8B (about 300 s per step).
-
-**Configs** (Qwen3.5-0.8B on an M4 Pro, PyTorch):
-
-| Config | Data | Steps | Time |
-|---|---|---|---|
-| `configs/smoke.yaml` | 500 built-in | 63 | 4.5 min |
-| `configs/long.yaml` | 1,400 built-in | 175 | 11 min |
-| `configs/mix.yaml` | 1,400 mixed | 175 | 15 min |
-| `configs/train.yaml` | 4,000 built-in, 2 epochs | 1,000 | not run |

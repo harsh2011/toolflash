@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import json
 import string
 from dataclasses import dataclass, field
@@ -46,7 +47,19 @@ def load_base(model_name: str | None = None, device: str | None = None):
         tok.pad_token = tok.eos_token
     # Right padding is safe for causal attention and for the recurrent linear-attention layers.
     tok.padding_side = "right"
-    model = AutoModelForCausalLM.from_pretrained(model_name, dtype=pick_dtype(dev)).to(dev)
+    if os.environ.get("TOOL_CALLER_QUANT") == "4bit" and dev.type == "cuda":
+        # 27B does not fit in 2x24 GB in bf16: load it in 4-bit (bitsandbytes NF4, bf16 compute) over all visible GPUs
+        from transformers import BitsAndBytesConfig
+
+        q = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
+        model = AutoModelForCausalLM.from_pretrained(model_name, quantization_config=q, dtype=torch.bfloat16,
+                                                     device_map=os.environ.get("TOOL_CALLER_DEVICE_MAP") or "auto")
+    elif os.environ.get("TOOL_CALLER_DEVICE_MAP") and dev.type == "cuda":
+        # models too big for one GPU: spread the layers over all visible GPUs (e.g. TOOL_CALLER_DEVICE_MAP=auto)
+        model = AutoModelForCausalLM.from_pretrained(model_name, dtype=pick_dtype(dev),
+                                                     device_map=os.environ["TOOL_CALLER_DEVICE_MAP"])
+    else:
+        model = AutoModelForCausalLM.from_pretrained(model_name, dtype=pick_dtype(dev)).to(dev)
     return model, tok
 
 
@@ -71,7 +84,7 @@ def check_model_path(parser: argparse.ArgumentParser, model: str) -> None:
         others = sorted(str(d.parent) for d in Path("outputs").glob("*/adapter_config.json")) if Path("outputs").exists() else []
         hint = f" Trained models found: {', '.join(others)} (pass one with --model)." if others else ""
         parser.error(f"model folder '{model}' does not exist. Train it first with "
-                     f"`toolflash train --config configs/train.yaml`, or pass --model "
+                     f"`toolflash train --config configs/tools.yaml`, or pass --model "
                      f"{models.default_base()} for the untrained base model.{hint}")
 
 
@@ -95,7 +108,7 @@ def answer_logits(model, input_ids: torch.Tensor, attention_mask: torch.Tensor) 
     """
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     hidden = base.model(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state
-    last = attention_mask.sum(1) - 1
+    last = (attention_mask.sum(1) - 1).to(hidden.device)  # hidden may sit on another GPU (device_map)
     return base.lm_head(hidden[torch.arange(hidden.size(0), device=hidden.device), last])
 
 
@@ -117,7 +130,7 @@ class TrainConfig:
     base_model: str = ""       # short name (models.py), HF id or folder; "" = models.default_base()
     train_path: str = "data/train.jsonl"
     eval_path: str = "data/eval.jsonl"
-    output_dir: str = ""       # "" = outputs/<base short name>-lora
+    output_dir: str = ""       # "" = outputs/<base short name>-lora-<config name>[-learned] (models.adapter_dir)
     device: str = "auto"
     seed: int = 42
     epochs: int = 2
@@ -133,8 +146,9 @@ class TrainConfig:
     lora_targets: list[str] = field(default_factory=list)  # empty = models.lora_targets() (registry or auto)
     max_seq_len: int = 1024    # longer training sequences are skipped
     prompt: str = "two-stage"  # "two-stage" (function list + parameter turn) or "learned" (fixed set, no list)
-    eval_limit: int = 100
-    log_every: int = 10
+    eval_limit: int = 100      # held-out examples for the in-training checks (0 = all)
+    log_every: int = 10        # optimizer steps between training-batch loss / KL lines
+    eval_every: int = 25       # optimizer steps between held-out loss / KL checks (0 = only at epoch ends)
 
     @classmethod
     def from_yaml(cls, path: str | Path, **overrides) -> "TrainConfig":
@@ -142,7 +156,7 @@ class TrainConfig:
         data.update({k: v for k, v in overrides.items() if v is not None})
         cfg = cls(**data)
         cfg.base_model = cfg.base_model or models.default_base()
-        cfg.output_dir = cfg.output_dir or models.default_adapter(cfg.base_model)
+        cfg.output_dir = cfg.output_dir or models.adapter_dir(cfg.base_model, Path(path).stem, cfg.prompt)
         return cfg
 
 

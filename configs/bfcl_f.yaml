@@ -1,0 +1,13 @@
+# BFCL full set: every usable BFCL live request outside the validation set, 1,072 with a fitting function + 827
+# where none fits (1,899 examples = 237 steps; a few sequences over 1,024 tokens are skipped). Built by
+# src/scripts/build_bfcl_data.py; the benchmark's functions and queries are excluded. Held-out checks on data/eval_bfcl.jsonl, as in bfcl_s.yaml.
+# Base model: --base-model or $TOOL_CALLER_BASE. Output: outputs/<base>-lora-bfcl_f.
+train_path: data/train_bfcl_f.jsonl
+eval_path: data/eval_bfcl.jsonl
+epochs: 1
+batch_size: 8
+grad_accum: 1
+lr: 3.0e-4
+eval_limit: 0         # all 100 held-out requests
+log_every: 25
+eval_every: 25

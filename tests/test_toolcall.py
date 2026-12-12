@@ -73,8 +73,8 @@ def test_args_correct_uses_execution_match():
 
 def test_answer_segments_follow_schema_order():
     segs = answer_segments("get_weather", {"unit": "celsius", "location": "Paris"})  # dict order doesn't matter
-    assert segs == [("fixed", '{"location": "'), ("value", "Paris"),
-                    ("fixed", '", "unit": "'), ("value", "celsius"), ("fixed", '"}')]
+    assert segs == [("fixed", '{"location":'), ("value", ' "Paris'),
+                    ("fixed", '", "unit":'), ("value", ' "celsius'), ("fixed", '"}')]
     text = "".join(t for _, t in segs)
     assert json.loads(text) == {"location": "Paris", "unit": "celsius"}
     assert answer_segments(NONE, {}) == []
@@ -156,8 +156,31 @@ def test_answer_segments_with_unquoted_values():
     assert text == '{"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}'
     assert json.loads(text) == {"base": 3, "height": 2.5, "unit": "cm", "sides": [3, 4]}
     # a string value's closing quote opens the next boundary; after a number there is none
-    assert boundary_text("unit", False, quoted=True, after_quoted=False) == ', "unit": "'
+    assert boundary_text("unit", False, after_quoted=False) == ', "unit":'   # the model writes ` "` (or ` "#`)
     assert boundary_text(END, False, after_quoted=True) == '"}'
+
+
+def test_unquoted_values_leave_the_space_to_the_model_and_brackets_to_the_boundary():
+    """` -`, ` [`, ` true` carry their own space, and `],` / `]}` are single tokens: the code stops at `":` and
+    writes an array's closing bracket together with the next boundary, as the model itself would."""
+    from toolflash.schema import from_json_schema
+
+    t = from_json_schema(FN)
+    segs = answer_segments(t, {"base": -3, "height": 2.5, "sides": [3, 4]})
+    assert segs == [("fixed", '{"base":'), ("value", " -3"), ("fixed", ', "height":'), ("value", " 2.5"),
+                    ("fixed", ', "sides":'), ("value", " [3, 4"), ("fixed", "]}")]
+    assert json.loads("".join(x for _, x in segs)) == {"base": -3, "height": 2.5, "sides": [3, 4]}
+
+
+def test_string_end_finds_merged_and_escaped_quotes():
+    from toolflash.model import string_end
+
+    assert string_end("Paris", '",') == 0
+    assert string_end("Liverpool F", '.",') == 1        # `.",` is one token: the value ends after the dot
+    assert string_end("Liverpool F", ".C") is None
+    assert string_end("say ", '\\"') is None             # an escaped quote is part of the value
+    assert string_end("say \\", '"') is None              # ... also when the backslash came in the previous token
+    assert string_end("say \\\\", '"') == 0               # an escaped backslash does not escape the quote
 
 
 def test_value_end_scanner():
@@ -297,7 +320,10 @@ def test_model_selection():
     assert models.hf_id("qwen3-0.6b") == "Qwen/Qwen3-0.6B"
     assert models.hf_id("org/some-model") == "org/some-model"          # any HF id or folder passes through
     assert models.short_name("Qwen/Qwen3.5-0.8B") == "qwen3.5-0.8b"
-    assert models.default_adapter("qwen3-0.6b") == "outputs/qwen3-0.6b-lora"
+    assert models.default_adapter("qwen3-0.6b") == "outputs/qwen3-0.6b-lora-tools"
+    assert models.adapter_dir("qwen3-0.6b", "bfcl_s") == "outputs/qwen3-0.6b-lora-bfcl_s"
+    assert models.short_name("outputs/qwen3-0.6b-lora-bfcl_s") == "qwen3-0.6b-lora-bfcl_s"  # results folder = adapter folder
+    assert models.adapter_dir("qwen3-0.6b", "tools", "learned") == "outputs/qwen3-0.6b-lora-tools-learned"
 
 
 def test_training_example_with_its_own_functions():
@@ -328,7 +354,7 @@ def test_bfcl_answer_picking():
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).parents[1] / "src" / "scripts"))
-    from build_mix_data import pick
+    from build_bfcl_data import pick
 
     assert pick(["", "x"]) == "x"                       # "" = may be omitted; take the first real value
     assert pick([""]) == ""
@@ -367,3 +393,48 @@ def test_learned_training_target():
     assert targets == list(range(targets[0], len(ids)))   # everything after the prompt is a target
     ids, targets = featurize(tok, ToolExample("hi", "none"), random.Random(0), learned=True)
     assert tok.decode([ids[t] for t in targets]) == "none<|im_end|>"
+
+
+def test_choose_quoted_scores_the_end_of_a_string_as_all_quote_tokens():
+    """"Comedy" vs "Comedy-drama": after `Comedy` the model's `",` competes with `-` (not a lone `"`), and the
+    closing quote is never fed."""
+    import torch
+
+    from toolflash.model import _choose_quoted
+
+    COMEDY, DASH, DRAMA, HORROR, Q_COMMA, Q = 1, 2, 3, 4, 5, 6
+    opts = [[COMEDY], [COMEDY, DASH, DRAMA], [HORROR]]
+    pushed = []
+
+    def logits_with(p):
+        return lambda: torch.log(torch.tensor(p))
+
+    # first: Comedy (0.9) vs Horror; then the string ends (`",` 0.5 + `"` 0.1) rather than going on with `-` (0.3)
+    steps = iter([[.01, .9, .01, .01, .05, .01, .01], [.05, .01, .3, .02, .02, .5, .1]])
+
+    def logits():
+        return torch.log(torch.tensor(next(steps)))
+
+    k, probs = _choose_quoted(opts, logits, pushed.append, torch.tensor([Q_COMMA, Q]))
+    assert k == 0 and pushed == [[COMEDY]]             # "Comedy"; the closing quote is not fed
+    assert probs[0] > probs[1] and abs(sum(probs) - 1) < 1e-6
+
+
+def test_string_values_decode_json_escapes():
+    from toolflash.schema import from_json_schema, parse_value
+
+    d = from_json_schema({"name": "f", "parameters": {"properties": {"s": {"type": "string"}}}})["parameters"]["s"]
+    assert parse_value(d, '{\\"style\\": \\"modern\\"}') == ('{"style": "modern"}', None)
+    assert parse_value(d, "a\\nb") == ("a\nb", None)
+    assert parse_value(d, " ") == (" ", None)          # a lone space is a valid value, not stripped
+    assert parse_value(d, "tab\there") == ("tab\there", None)  # not valid JSON text: kept as written
+
+
+def test_open_string_picks_among_tokens_starting_with_a_quote():
+    import torch
+
+    from toolflash.model import _open_string
+
+    probs = torch.tensor([0.5, 0.2, 0.25, 0.05])  # token 0 (e.g. ` {`) is likelier, but only 1..3 open a string
+    tid, p = _open_string(probs, torch.tensor([1, 2, 3]))
+    assert tid == 2 and abs(p - 0.25 / 0.5) < 1e-6

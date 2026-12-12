@@ -62,9 +62,9 @@ class FakeModel:
     def __init__(self):
         self.calls = 0
 
-    def __call__(self, input_ids, cache=None, use_cache=True, logits_to_keep=1):
+    def __call__(self, input_ids, past_key_values=None, use_cache=True, logits_to_keep=1):
         self.calls += 1
-        cache = cache if cache is not None else FakeCache()
+        cache = past_key_values if past_key_values is not None else FakeCache()
         toks = input_ids[0].tolist()
         cache.tokens += toks  # in place, like a real cache
         logits = torch.full((len(toks), VOCAB), -10.0)

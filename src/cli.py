@@ -11,7 +11,7 @@ from pathlib import Path
 from . import models
 from .common import check_model_path
 
-MODE_CHOICES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # toolflash.model.MODES
+MODE_CHOICES = ["full-json", "full+spec", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # toolflash.model.MODES
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -25,10 +25,13 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--seed", type=int, default=0)
 
     t = sub.add_parser("train", help="LoRA fine-tune")
-    t.add_argument("--config", default="configs/train.yaml")
+    t.add_argument("--config", default="configs/tools.yaml",
+                   help="configs/tools.yaml (your tools), configs/bfcl_s.yaml or configs/bfcl_f.yaml (BFCL small / full)")
     t.add_argument("--base-model", help=f"short name ({', '.join(models.BASE_MODELS)}), HF id or folder; "
                                         f"default: config, else $TOOL_CALLER_BASE, else {models.DEFAULT_BASE}")
-    t.add_argument("--output-dir", help="default: outputs/<base short name>-lora")
+    t.add_argument("--output-dir", help="default: outputs/<base short name>-lora-<config name>[-learned]")
+    t.add_argument("--prompt", choices=["two-stage", "learned"],
+                   help="learned: no function list in the prompt (fixed tool set; use with configs/tools.yaml)")
     t.add_argument("--epochs", type=int)
     t.add_argument("--max-train-examples", type=int)
     t.add_argument("--device")
@@ -48,7 +51,7 @@ def main(argv: list[str] | None = None) -> None:
                    help="Run the tool (calculator locally; weather calls the Open-Meteo API)")
     c.add_argument("--tokens", action="store_true", help="Show per-token probabilities of generated values")
     c.add_argument("--mode", choices=MODE_CHOICES, default="cache+spec",
-                   help="full-json | multipass | cache | cache+spec (default) | json+spec | learned (adapter trained with prompt: learned)")
+                   help="full-json | full+spec | multipass | cache | cache+spec (default) | json+spec | learned (adapter trained with prompt: learned)")
     c.add_argument("--functions", help="JSON file with a list of function schemas (OpenAI / BFCL format) to use "
                                        "instead of the built-in tools; 'none' is added automatically")
     c.add_argument("--device")
@@ -70,7 +73,8 @@ def main(argv: list[str] | None = None) -> None:
         from .train import train
 
         train(TrainConfig.from_yaml(a.config, base_model=a.base_model, output_dir=a.output_dir, epochs=a.epochs,
-                                    device=a.device, max_train_examples=a.max_train_examples))
+                                    device=a.device, max_train_examples=a.max_train_examples,
+                                    prompt=a.prompt))
 
     elif a.cmd == "eval":
         from .data import load

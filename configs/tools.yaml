@@ -1,0 +1,16 @@
+# Your tools: fine-tune on training data for a fixed set of tools you define.
+# Tools: src/tools/tools.json (currently calculator and get_weather, plus `none`).
+# Data:  data/train.jsonl, data/eval.jsonl, with gold arguments (`toolflash build-data` generates them for the
+#        two built-in tools). Each line: {"query": ..., "tool": <name or "none">, "arguments": {...}}.
+# 1,400 examples = 175 steps. Base model: --base-model, else $TOOL_CALLER_BASE, else models.DEFAULT_BASE.
+# Output: outputs/<base>-lora-tools. With --prompt learned (no function list in the prompt): outputs/<base>-lora-tools-learned.
+train_path: data/train.jsonl
+eval_path: data/eval.jsonl
+epochs: 1
+max_train_examples: 1400
+batch_size: 8
+grad_accum: 1
+lr: 3.0e-4
+eval_limit: 60        # held-out requests for the loss / KL checks and the generation check
+log_every: 25         # training-batch loss and KL to the base model
+eval_every: 25        # held-out loss and KL to the base model

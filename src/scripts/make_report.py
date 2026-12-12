@@ -118,8 +118,7 @@ def prompt_read(tok, base: str) -> list[str]:
             fn = next((f for f in e["functions"] if f["name"] == r["tool"]), None)
             par.append(cache.setdefault(("par", r["id"], r["tool"]), n(params_turn(tok, fn))) if fn else 0)
             chosen += fn is not None
-        name = {"": "untrained", "-lora": "finetuned", "-lora-long": "finetuned longer",
-                "-lora-mix": "finetuned mixed"}[suffix]
+        name = {"": "untrained", **{sfx: label for label, sfx, _, _ in FINETUNES}}[suffix]
         mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
         if mode == "full-json":
             rows.append([name, "`full-json` (one prompt, all signatures)", f"{mean(dec):.0f}", "–", "–", f"{mean(dec):.0f}"])
@@ -138,9 +137,10 @@ def prompt_read(tok, base: str) -> list[str]:
 
 FIXED_SET = [  # (label, adapter suffix, mode, prompt kind)
     ("`full-json`, untrained", "", "full-json", "full-json"),
-    ("two stage `cache+spec`, finetuned (built-in data)", "-lora", "cache+spec", "two-stage"),
-    ("two stage `cache+spec`, finetuned mixed", "-lora-mix", "cache+spec", "two-stage"),
-    ("**learned** (no function list, no parameter JSON), finetuned", "-lora-learned", "learned", "learned"),
+    ("two stage `cache+spec`, finetuned tools", "-lora-tools", "cache+spec", "two-stage"),
+    ("two stage `cache+spec`, finetuned bfcl_s (no built-in tools in training)", "-lora-bfcl_s", "cache+spec", "two-stage"),
+    ("two stage `cache+spec`, finetuned bfcl_f (no built-in tools in training)", "-lora-bfcl_f", "cache+spec", "two-stage"),
+    ("**learned** (no function list, no parameter JSON), finetuned", "-lora-tools-learned", "learned", "learned"),
 ]
 
 
@@ -180,13 +180,13 @@ def fixed_set_section(tok, base: str) -> list[str]:
                      f"{s['mean_forward_calls']:.1f}", f"{s['mean_positions']:.0f}"])
     return ["### Fixed function set: learned functions vs listed functions", "",
             f"The finetuning goal: a model trained on a specific set of functions doesn't need them in the prompt. "
-            f"In the **learned** mode (`configs/learned.yaml`, `--mode learned`) the prompt is only an instruction "
+            f"In the **learned** mode (`configs/tools.yaml --prompt learned`, `--mode learned`) the prompt is only an instruction "
             f"and the request; the model writes the function's name (scored over the known names), then the code "
             f"writes the JSON structure and the model the values, as in `cache+spec`. This only works on the "
             f"function set it was trained on, so it is tested on that set: {n_req} held-out requests from "
             f"`data/eval.jsonl` (`src/scripts/eval_local.py --limit 0`; calculator, get_weather, none; synthetic, "
-            f"with question templates and cities not used in training). Each finetuned model below used the same "
-            f"steps (63 for built-in and learned, 175 for mixed).", "",
+            f"with question templates and cities not used in training). Steps: 175 for tools, 125 for bfcl_s, 237 "
+            f"for bfcl_f; the learned adapter was trained earlier on 500 of the same tools examples (63 steps).", "",
             table(["Approach", "Prompt tokens per request", "Fixed part (cached once)", "Right function",
                    "Fully correct call", "Valid output", "Time per request (median)", "Model calls",
                    "Positions processed"], rows), "",
@@ -257,19 +257,36 @@ REPORT_BASES = ["qwen3.5-0.8b"]  # base models in the report
 APPROACHES = [
     ("full-json", "", "full-json"), ("multipass", "", "multipass"), ("cache", "", "cache"),
     ("cache+spec", "", "cache+spec"), ("json+spec", "", "json+spec"),
-    ("cache+spec (finetuned)", "-lora", "cache+spec"), ("json+spec (finetuned)", "-lora", "json+spec"),
-    ("cache+spec (finetuned longer)", "-lora-long", "cache+spec"),
-    ("json+spec (finetuned longer)", "-lora-long", "json+spec"),
-    ("cache+spec (finetuned mixed)", "-lora-mix", "cache+spec"),
-    ("json+spec (finetuned mixed)", "-lora-mix", "json+spec"),
+    ("cache+spec (finetuned tools)", "-lora-tools", "cache+spec"),
+    ("json+spec (finetuned tools)", "-lora-tools", "json+spec"),
+    ("cache+spec (finetuned bfcl_s)", "-lora-bfcl_s", "cache+spec"),
+    ("json+spec (finetuned bfcl_s)", "-lora-bfcl_s", "json+spec"),
+    ("cache+spec (finetuned bfcl_f)", "-lora-bfcl_f", "cache+spec"),
+    ("json+spec (finetuned bfcl_f)", "-lora-bfcl_f", "json+spec"),
 ]
 FINETUNES = [  # (label, adapter suffix, config, data)
-    ("finetuned", "-lora", "configs/smoke.yaml", "500 built-in examples (calculator, get_weather, none), 63 steps"),
-    ("finetuned longer", "-lora-long", "configs/long.yaml", "1,400 built-in examples, 175 steps"),
-    ("finetuned mixed", "-lora-mix", "configs/mix.yaml",
-     "400 built-in + 600 BFCL live with a fitting function + 400 BFCL live where none fits "
-     "(src/scripts/build_mix_data.py), 175 steps"),
+    ("finetuned tools", "-lora-tools", "configs/tools.yaml",
+     "1,400 examples for your tools (now the built-in calculator, get_weather, none: data/train.jsonl)"),
+    ("finetuned bfcl_s", "-lora-bfcl_s", "configs/bfcl_s.yaml",
+     "BFCL small: 600 BFCL live requests with a fitting function + 400 where none fits"),
+    ("finetuned bfcl_f", "-lora-bfcl_f", "configs/bfcl_f.yaml",
+     "BFCL full: all 1,072 + 827 remaining BFCL live requests"),
 ]
+
+
+def training_rows(base: str) -> list[list[str]]:
+    """Per adapter, from its history.json: steps, training loss, held-out loss and KL to the base model."""
+    rows = []
+    for label, sfx, cfg, data in FINETUNES:
+        h = read(f"outputs/{base}{sfx}/history.json")
+        if not isinstance(h, dict) or not h.get("eval"):
+            rows.append([label, f"`{cfg}`", data, "–", "–", "–", "–"])
+            continue
+        tr, ev = h["train"], h["eval"]
+        rows.append([label, f"`{cfg}`", data, str(ev[-1]["step"]),
+                     f"{tr[0]['loss']:.3f} → {tr[-1]['loss']:.3f}" if tr else "–",
+                     f"{ev[0]['eval_loss']:.3f} → {ev[-1]['eval_loss']:.3f}", f"{ev[-1]['eval_kl']:.3f}"])
+    return rows
 
 
 def main():
@@ -286,8 +303,14 @@ def main():
 
     L = [f"*Generated by `src/scripts/make_report.py` on {datetime.date.today()}. Base models: "
          + ", ".join(f"[{models.hf_id(b)}](https://huggingface.co/{models.hf_id(b)})" for b in bases)
-         + ". float32, Apple MPS. LoRA adapters (rank 16, PyTorch):*", "",
-         table(["Adapter", "Config", "Training data"], [[l, f"`{c}`", d] for l, _, c, d in FINETUNES]), ""]
+         + ". float32, Apple MPS. LoRA adapters (rank 16, PyTorch, 1 epoch, batch 8, lr 3e-4):*", "",
+         table(["Adapter", "Config", "Training data", "Steps", "Training loss (first → last log)",
+                "Held-out loss (start → end)", "KL to base (end)"], training_rows(bases[0])), "",
+         "*Held-out*: `data/eval.jsonl` (60 requests) for tools, `data/eval_bfcl.jsonl` (100 BFCL live requests "
+         "not used for training) for bfcl_s and bfcl_f. Loss = cross-entropy per answer token. *KL to base* = "
+         "KL(fine-tuned ‖ base) per answer token on the held-out requests: how far training moved the answer "
+         "distribution from the untrained model (0 at the start). Logged during training in each adapter's "
+         "`history.json`.", ""]
     L += ["### Approaches", "", table(["Approach", "Model", "Function decision", "Parameter JSON"], [
         ["`full-json`", "base", "model writes the function name", "model writes all of it"],
         ["`multipass`", "base", "letter scored, two-stage prompt", "code writes structure, model fills values; fresh pass per step"],
@@ -321,7 +344,7 @@ def main():
     rows = []
     for b in bases:
         for label, suffix, mode in APPROACHES:
-            r = bfcl_row(read(f"outputs/bfcl/{b}{'-lora' + suffix[5:] if suffix else ''}/quick_check.json") or [], mode)
+            r = bfcl_row(read(f"outputs/bfcl/{b}{suffix}/quick_check.json") or [], mode)
             if r:
                 rows.append([b, f"`{label}`"] + r)
     L += ["### Benchmark: BFCL quick check", "",
@@ -329,7 +352,7 @@ def main():
           f"{QUICK_CHECK_PER_CATEGORY} `multiple` (2–4 candidate functions, one is right) and "
           f"{QUICK_CHECK_PER_CATEGORY} `irrelevance` (no function fits; right answer `none`). These functions "
           "were never seen in training: requests sharing a function or a query with them are excluded from the "
-          "mixed training data.", "", table(hdr, rows), "",
+          "BFCL training data.", "", table(hdr, rows), "",
           "*Positions* = token positions the model processes per request; *valid* = parsed and schema-valid. With "
           f"{QUICK_CHECK_PER_CATEGORY} requests per category one request is {100 // QUICK_CHECK_PER_CATEGORY} points.", ""]
 

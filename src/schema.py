@@ -25,8 +25,9 @@ from .tools import NONE, TOOLS
 
 NONE_TOOL = {"name": NONE, "description": "no tool is needed, or no tool fits the request", "parameters": {}}
 
-_NUMBER = {"integer", "int", "float", "number", "double"}
-_JSON = {"array", "dict", "object", "tuple", "any", "list"}
+# BFCL also uses Java / JavaScript type names (long, HashMap, ArrayList, ...)
+_NUMBER = {"integer", "int", "float", "number", "double", "long", "short", "byte"}
+_JSON = {"array", "dict", "object", "tuple", "any", "list", "hashmap", "map", "arraylist", "set"}
 
 
 def kind_of(d: dict) -> str:
@@ -129,8 +130,11 @@ def value_text(d: dict, value: Any) -> str:
 
 def parse_value(d: dict, text: str) -> tuple[Any, str | None]:
     """Model text for a value -> (Python value, error or None)."""
-    if is_quoted(d):
-        return text, None
+    if is_quoted(d):  # the text between the quotes, with JSON escapes decoded (backslash-quote, \\n, \\u00e9)
+        try:
+            return json.loads('"' + text + '"'), None
+        except json.JSONDecodeError:
+            return text, None
     try:
         return json.loads(text), None
     except json.JSONDecodeError:

@@ -34,7 +34,7 @@ def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = 
     for i, ex in enumerate(examples):
         sync()
         t0 = time.perf_counter()
-        c = tc.call(ex.query, mode=mode)
+        c = tc.call(ex.query, ex.functions + [NONE] if ex.functions else None, mode=mode)
         sync()
         secs.append(time.perf_counter() - t0)
         rows.append((ex, c))
@@ -51,7 +51,7 @@ def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = 
         "valid_rate": round(sum(c.valid for _, c in rows) / n, 4),
         "tool_ece": round(ece([c.tool_confidence for _, c in rows], tool_ok), 4),
     }
-    for tool in sorted({e.tool for e, _ in rows}):
+    for tool in sorted({e.tool for e, _ in rows if not e.functions}):  # per built-in tool (not per BFCL function)
         idx = [i for i, (e, _) in enumerate(rows) if e.tool == tool]
         summary[f"{tool}_tool_acc"] = round(sum(tool_ok[i] for i in idx) / len(idx), 4)
         if tool != NONE:

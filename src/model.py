@@ -17,13 +17,15 @@ All are greedy. `multipass`, `cache` and `cache+spec` give the same function and
 of bfloat16); `json+spec` gives exactly the tokens that plain greedy generation of the parameter JSON would.
 `full-json` is the baseline: the model also writes the function name, so its prompt asks for that format.
 
-Schema-guided walk (multipass, cache, cache+spec), for a tool's parameters in schema order:
+Schema-guided walk (multipass, cache, cache+spec), for a tool's parameters:
 
-    {"location": "      code: required, so forced
-    Paris               model: generated until a token starting with a quote
-    ", "date": "  |  "} model: scored decision (include the optional `date`?)
+    {"                  code; then the model scores which parameter comes next (any not written yet)
+    location": "        code, once `location` is chosen
+    Paris               model: generated until a token holding the closing quote (`",` `"}` `.",`), not fed
+    ", "date": "  |  "} model: scored decision, encoded with that closing quote (include the optional `date`?)
     "celsius"           enum: scored over the allowed values; booleans: scored over true | false
-    12.5, [3, 4]        numbers / arrays: unquoted, generated until a `,` or `}` outside brackets
+    -12.5, [3, 4]       numbers / arrays: unquoted, the model writes the space too (` -`, ` [`), generated until
+                        a `,` or `}` outside brackets; the end token (`],` `]}`) is not fed either
     "}                  code: no parameters left
 """
 
@@ -32,6 +34,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
@@ -47,10 +50,10 @@ from .tools import NONE, TOOLS, execute, validate_args
 
 TOOL_ORDER = [*TOOLS, NONE]  # default option order at inference
 END = "<end>"
-MODES = ["full-json", "multipass", "cache", "cache+spec", "json+spec", "learned"]
+MODES = ["full-json", "full+spec", "multipass", "cache", "cache+spec", "json+spec", "learned"]
 DEFAULT_MODE = "cache+spec"
-MAX_VALUE_TOKENS = 64
 MAX_JSON_TOKENS = 160
+MAX_VALUE_TOKENS = MAX_JSON_TOKENS  # one value may be as long as a whole answer in the free-JSON modes
 MAX_DRAFT_TOKENS = 8
 MIN_DRAFT_MATCH = 1  # characters of the value's suffix that must match a source before guessing
 MIN_DRAFT_TOKENS = 2  # shorter guesses are not checked (a check call costs more than a one-token call)
@@ -125,17 +128,18 @@ def params_turn(tok, tool) -> str:
     return end_of_turn + _template(tok, [{"role": "user", "content": msg}], True)
 
 
-def boundary_text(param: str, first: bool, quoted: bool = True, after_quoted: bool = True) -> str:
-    """Code-written text that opens `param` (or closes the object when param is END).
+def boundary_text(param: str, first: bool, after_quoted: bool = True) -> str:
+    """Code-written text that opens `param` (or closes the object when param is END): `{"p":`, `, "p":`, `}`.
 
-    `quoted`: the new value is a string, so the opening quote is written too.
-    `after_quoted`: the previous value was a string whose closing quote the model signalled but which was not
-    fed, so this text starts with it. For string parameters: `{"p": "`, `", "p": "`, `"}`.
+    It stops at `":`, without the space: the tokenizer attaches the space to the value's first token (` [`,
+    ` true`, ` -` of a negative number, ` "` of a string, ` "#` of a string starting with `#`), so the model writes
+    it. `after_quoted`: the previous value was a string whose closing quote the model signalled but which was not
+    fed, so this text starts with it: `", "p":`, `"}`.
     """
     close = '"' if after_quoted and not first else ""
     if param == END:
         return "{}" if first else close + "}"
-    return ('{"' if first else close + ', "') + param + '": ' + ('"' if quoted else "")
+    return ('{"' if first else close + ', "') + param + '":'
 
 
 def answer_segments(tool, args: dict) -> list[tuple[str, str]]:
@@ -143,13 +147,18 @@ def answer_segments(tool, args: dict) -> list[tuple[str, str]]:
     spec = schema.normalize(tool)
     if spec["name"] == NONE:
         return []
-    segs, first, after_quoted = [], True, False
+    segs, first, after_quoted, pending = [], True, False, ""
     for p, d in spec["parameters"].items():
         if p in args:
             q = schema.is_quoted(d)
-            segs += [("fixed", boundary_text(p, first, q, after_quoted)), ("value", schema.value_text(d, args[p]))]
+            value = (' "' if q else " ") + schema.value_text(d, args[p])  # the model writes the space (and quote)
+            segs += [("fixed", pending + boundary_text(p, first, after_quoted))]
+            # an array's or object's closing bracket merges with what follows (`],` `]}`): like the closing quote
+            # of a string, it is written together with the next boundary
+            pending = value[-1] if d["kind"] == "json" and value[-1:] in ("]", "}") and len(value.strip()) > 1 else ""
+            segs += [("value", value[: len(value) - len(pending)])]
             first, after_quoted = False, q
-    return segs + [("fixed", boundary_text(END, first, after_quoted=after_quoted))]
+    return segs + [("fixed", pending + boundary_text(END, first, after_quoted=after_quoted))]
 
 
 def encode(tok, text: str) -> list[int]:
@@ -190,6 +199,18 @@ def answer_complete(text: str) -> bool:
         return True
     except json.JSONDecodeError:
         return False
+
+
+def string_end(text: str, piece: str) -> int | None:
+    """Where does a string value end in the next token `piece` (after the value's `text` so far)? The index of the
+    first unescaped quote, or None. Usually the quote starts the token (`",` `"}`), but it can be merged with the
+    end of the value (`."` `.",` `)"`)."""
+    esc = len(text) - len(text.rstrip("\\"))
+    for i, ch in enumerate(piece):
+        if ch == '"' and esc % 2 == 0:
+            return i
+        esc = esc + 1 if ch == "\\" else 0
+    return None
 
 
 class ValueEnd:
@@ -286,7 +307,7 @@ class _CachedRun:
     def logits(self) -> torch.Tensor:
         if self.pending and not self.known:
             x = torch.tensor([self.pending], device=self.device)
-            out = self.model(input_ids=x, cache=self.cache, use_cache=True, logits_to_keep=1)
+            out = self.model(input_ids=x, past_key_values=self.cache, use_cache=True, logits_to_keep=1)
             self.cache = out.past_key_values  # the same cache object, extended in place
             self.last = out.logits[0, -1].float()
             self.calls += 1
@@ -314,7 +335,7 @@ class _CachedRun:
         snapshot = copy.deepcopy(self.cache)
         chunk = self.pending + draft
         x = torch.tensor([chunk], device=self.device)
-        out = self.model(input_ids=x, cache=self.cache, use_cache=True, logits_to_keep=len(draft) + 1)
+        out = self.model(input_ids=x, past_key_values=self.cache, use_cache=True, logits_to_keep=len(draft) + 1)
         self.cache = out.past_key_values
         rows = out.logits[0].float()  # rows[j] = prediction after chunk[len(pending) - 1 + j]
         n = 0
@@ -341,10 +362,13 @@ class _StopOnValueEnd(StoppingCriteria):
 
     def __call__(self, input_ids, scores, **kwargs):
         tid = input_ids[0, -1].item()
-        if tid == self.tc.tok.eos_token_id or (self.quoted and tid in self.tc.quote_ids):
+        piece = self.tc.tok.decode([tid])
+        if tid == self.tc.tok.eos_token_id:
             done = True
+        elif self.quoted:
+            done = string_end(self.tc.tok.decode(input_ids[0, self.start:-1].tolist()), piece) is not None
         else:
-            done = (not self.quoted) and self.end.feed(self.tc.tok.decode([tid]))[0]
+            done = self.end.feed(piece)[0]
         return torch.tensor([done], device=input_ids.device)
 
 
@@ -371,7 +395,8 @@ class ToolCaller:
         # A string value ends when the model emits any token starting with a quote (e.g. `",` or `"}`).
         self.quote_ids = {i for i, t in enumerate(vocab) if t and t.startswith('"')}
         self.quote_idx = torch.tensor(sorted(self.quote_ids))
-        self.close_quote = encode(tok, '"')
+        # A string value starts with a token that starts with ` "` (` "`, ` "#`, ` "(`, ` ""` ...): the model writes it.
+        self.open_quote_idx = torch.tensor(sorted(i for i, t in enumerate(vocab) if t and t.startswith('Ġ"')))
         self.max_draft_tokens, self.min_draft_match = MAX_DRAFT_TOKENS, MIN_DRAFT_MATCH  # speculative settings
         self.min_draft_tokens = MIN_DRAFT_TOKENS
         self.max_draft_words = MAX_DRAFT_WORDS
@@ -395,6 +420,8 @@ class ToolCaller:
         specs = schema.normalize_all(tools or TOOL_ORDER)
         if mode == "full-json":
             call = self._call_full_json(query, specs)
+        elif mode == "full+spec":
+            call = self._call_full_spec(query, specs)
         elif mode == "json+spec":
             call = self._call_json_spec(query, specs)
         elif mode == "multipass":
@@ -450,14 +477,17 @@ class ToolCaller:
         return run, reused
 
     @staticmethod
-    def _boundary_candidates(params: dict, names: list[str], i: int) -> list[str]:
-        """Parameters that may come next: optional ones up to and including the next required one, plus END
-        if no required parameter remains."""
+    def _boundary_candidates(params: dict, names: list[str], written: set[str]) -> list[str]:
+        """Parameters that may come next: those not written yet, in schema order, up to and including the first
+        required one (so a required parameter with nothing optional before it is written without a decision),
+        plus END if no required parameter remains. An optional parameter the model passed over stays available,
+        so the model can write keys in its own order (`category` first, then `color`), as in json+spec."""
         cands = []
-        for p in names[i:]:
-            cands.append(p)
-            if params[p]["required"]:
-                return cands
+        for p in names:
+            if p not in written:
+                cands.append(p)
+                if params[p]["required"]:
+                    return cands
         return cands + [END]
 
     @staticmethod
@@ -512,11 +542,13 @@ class ToolCaller:
             return call
 
         params, names = spec["parameters"], list(spec["parameters"])
-        i, first, after_quoted, conf = 0, True, False, 1.0
+        written, first, after_quoted, conf, pending = set(), True, False, 1.0, ""
         while True:
-            cands = self._boundary_candidates(params, names, i)
-            seqs = [encode(self.tok, boundary_text(c, first, c != END and schema.is_quoted(params[c]), after_quoted))
-                    for c in cands]
+            cands = self._boundary_candidates(params, names, written)
+            # `pending`: the end of the previous value that came in the same token as its end (`]` of `],`, `.` of
+            # `."`). It was not fed, so the boundary is encoded together with it, as the model would write it
+            seqs = [encode(self.tok, pending + boundary_text(c, first, after_quoted)) for c in cands]
+            pending = ""
             if len(cands) > 1:
                 k, probs = be.choose(seqs)
             else:
@@ -524,30 +556,32 @@ class ToolCaller:
                 be.push(seqs[0])
             choice = cands[k]
             conf *= probs[k]
-            for c, pc in zip(cands, probs):
-                if c not in (END, choice) and (choice == END or names.index(c) < names.index(choice)):
-                    call.skipped_optional[c] = round(pc, 6)
             if choice == END:
+                call.skipped_optional = {c: round(pc, 6) for c, pc in zip(cands, probs) if c != END}
                 break
-            first, i, d = False, names.index(choice) + 1, params[choice]
+            written.add(choice)
+            first, d = False, params[choice]
             tokens, err = [], None
 
             values = d["enum"] if d["kind"] == "enum" else [True, False] if d["kind"] == "boolean" else None
-            opts = [encode(self.tok, schema.value_text(d, v)) for v in values] if values else None
-            if opts and not _prefix_free(opts) and schema.is_quoted(d):
-                opts = [o + self.close_quote for o in opts]  # e.g. "high" vs "higher": the closing quote decides
-                after_quoted = False
+            lead = ' "' if schema.is_quoted(d) else " "  # the space (and opening quote) start the value's first token
+            opts = [encode(self.tok, lead + schema.value_text(d, v)) for v in values] if values else None
+            if opts and schema.is_quoted(d) and len({tuple(o) for o in opts}) == len(opts):
+                # "Comedy" vs "Comedy-drama": where an option may end, "end" is every token holding the closing
+                # quote (`",` `"}` ...), which is not fed: the next boundary starts with it, as for strings
+                v, vprobs = be.choose_quoted(opts)
+                value, v_conf = values[v], vprobs[v]
+                after_quoted = True
             elif opts and _prefix_free(opts):
-                after_quoted = schema.is_quoted(d)
-            else:
-                opts = None  # unquoted values that are prefixes of each other (1 vs 10): generate instead
-            if opts:
                 v, vprobs = be.choose(opts)
                 value, v_conf = values[v], vprobs[v]
-            else:
+                after_quoted = False
+            else:  # free values, and unquoted options that are prefixes of each other (1 vs 10): generate
                 quoted = schema.is_quoted(d)
-                text, tokens, v_conf = be.value(quoted)
-                value, err = schema.parse_value(d, text.strip())
+                # a number starts with ` ` or ` -`: guess the space, checked in the call that is made anyway
+                guess = encode(self.tok, " ") if d["kind"] == "number" else []
+                text, tokens, v_conf, pending = be.value(quoted, guess)
+                value, err = schema.parse_value(d, text if quoted else text.strip())  # " " is a valid string
                 after_quoted = quoted
                 if v_conf == 0.0:
                     err = f"value for '{choice}' did not end"
@@ -595,6 +629,10 @@ class ToolCaller:
                         argument_confidence=round(math.exp(logp), 6),
                         stats={"forward_calls": len(gen), "positions": len(ids) + len(gen) - 1,
                                "generated_tokens": len(gen)})
+        return self._read_full_json(call, text, specs)
+
+    def _read_full_json(self, call: ToolCall, text: str, specs: list[dict]) -> ToolCall:
+        """Fill `call` from the generated `{"name": ..., "arguments": {...}}` text (full-json, full+spec)."""
         obj, err = self._first_object(text)
         if obj is not None:
             name = obj.get("name", NONE)
@@ -611,6 +649,100 @@ class ToolCaller:
                 call.errors.append(f"unknown function {name!r}")
         call.tool_probabilities = {call.tool: 1.0}
         return call
+
+    def _full_draft(self, gen: list[int], specs: list[dict], query: str) -> list[int]:
+        """Guess the next tokens of a full-json answer `{"name": "<function>", "arguments": {...}}`.
+
+        1. Before the name is complete: `{"name": "`, then the rest of the function name (names are known:
+           the longest continuation shared by every name that starts with what was written).
+        2. After the name (known function): the joint `", "arguments": {"` and the first key.
+        3. Inside the arguments object: as in json+spec (`_json_draft`): next key in schema order, closing brace,
+           values from the query. The arguments object is cut out of the text and drafted like json+spec's.
+        """
+        text = self.tok.decode(gen)
+        m = re.search(r'"name"\s*:\s*"([^"]*)("?)', text)
+        if m is None:  # nothing yet, or `{"name": "` is still being written
+            stem, t = '{"name": "', text.lstrip()
+            if not stem.startswith(t):
+                return []
+            return self._tokens_after(gen, stem[len(t):]) if gen else encode(self.tok, stem)[:MAX_DRAFT_TOKENS]
+        names = [t["name"] for t in specs]
+        if not m.group(2):  # the name is still being written
+            cands = [n for n in names if n.startswith(m.group(1))]
+            if not cands:
+                return []
+            common = os.path.commonprefix(cands)
+            cont = common[len(m.group(1)):]
+            if len(cands) == 1:
+                tool = next(t for t in specs if t["name"] == cands[0])
+                cont += '", "arguments": {' + (self._first_key(tool) if tool["parameters"] else "}")
+            return self._tokens_after(gen, cont) if cont else []
+        tool = next((t for t in specs if t["name"] == m.group(1)), None)
+        if tool is None:
+            return []
+        a = text.find('"arguments"')
+        if a < 0:
+            return self._tokens_after(gen, ', "arguments": {' + (self._first_key(tool) if tool["parameters"] else "}"))
+        b = text.find("{", a)
+        if b < 0:
+            return self._tokens_after(gen, '{' + (self._first_key(tool) if tool["parameters"] else "}"))
+        # cut the arguments object out: tokens from the one that holds its `{`
+        k, acc = 0, 0
+        for k, tid in enumerate(gen):
+            acc += len(self.tok.decode([tid]))
+            if acc > b:
+                break
+        return self._json_draft(gen[k:], tool, self._draft_sources(query, tool))
+
+    @staticmethod
+    def _first_key(tool: dict) -> str:
+        params = tool["parameters"]
+        first = next((p for p in params if params[p]["required"]), next(iter(params)))
+        return '"' + first + '": ' + ('"' if schema.is_quoted(params[first]) else "")
+
+    @torch.no_grad()
+    def _call_full_spec(self, query: str, specs: list[dict], speculative: bool = True) -> ToolCall:
+        """full-json with speculative decoding: the model writes the whole `{"name": ..., "arguments": {...}}`
+        (one stage prompt, no function letter), greedily, but guesses (function name, structure, values from the
+        query) are checked several tokens per call. The text is exactly that of plain greedy generation
+        (`full-json`); speculative=False is the same generation one token per call (used by the tests)."""
+        run = _CachedRun(self.model, self.device)
+        ids = encode(self.tok, build_prompt(self.tok, query, specs, full_json=True))
+        run.push(ids)
+        gen, toks, logp = [], [], 0.0
+        eos = self.tok.eos_token_id
+
+        def add(tid: int, p: float) -> bool:
+            nonlocal logp
+            gen.append(tid)
+            toks.append((self.tok.decode([tid]), round(p, 6)))
+            logp += math.log(max(p, 1e-12))
+            return tid == eos or answer_complete(self.tok.decode(gen, skip_special_tokens=True))
+
+        probs, done = None, False
+        while len(gen) < MAX_JSON_TOKENS and not done:
+            if probs is not None:
+                tid = int(probs.argmax())
+                if add(tid, probs[tid].item()):
+                    break
+                run.push([tid])
+            draft = self._full_draft(gen, specs, query)[: MAX_JSON_TOKENS - len(gen)] if speculative else []
+            if not draft:
+                probs = torch.softmax(run.logits(), dim=-1)
+                continue
+            rows, n = run.verify(draft)
+            for j in range(n):
+                if add(draft[j], torch.softmax(rows[j], dim=-1)[draft[j]].item()):
+                    done = True
+                    break
+            probs = torch.softmax(rows[n], dim=-1)
+        text = self.tok.decode(gen, skip_special_tokens=True)
+        call = ToolCall(tool=NONE, tool_probabilities={}, arguments={}, tokens=toks, text=text,
+                        argument_confidence=round(math.exp(logp), 6),
+                        stats={"forward_calls": run.calls, "positions": run.positions, "generated_tokens": len(gen)})
+        if speculative:
+            call.stats |= {"drafted": run.drafted, "accepted": run.accepted}
+        return self._read_full_json(call, text, specs)
 
     def _json_draft(self, gen: list[int], tool: dict, sources: list[str]) -> list[int]:
         """Guess the next tokens of the parameter JSON (`gen` = tokens after the tool letter, starting with the
@@ -753,6 +885,48 @@ def _choose_by_branch(options: list[list[int]], logits, push) -> tuple[int, list
     return alive[0], probs
 
 
+def _choose_quoted(options: list[list[int]], logits, push, end_idx: torch.Tensor) -> tuple[int, list[float]]:
+    """Pick one of several string values (the text between the quotes) without feeding the closing quote.
+
+    Like `_choose_by_branch`, but an option may be a prefix of another ("Comedy", "Comedy-drama"): where one ends,
+    "end here" competes with the longer options' next tokens, scored as the total probability of all tokens that
+    start with a quote (`",` `"}` `"` ...: the way the model would close the string).
+    """
+    alive, probs, pos = list(range(len(options))), [1.0] * len(options), 0
+    while True:
+        done = [k for k in alive if len(options[k]) == pos]
+        more = [k for k in alive if len(options[k]) > pos]
+        if not more:
+            return done[0], probs
+        heads = sorted({options[k][pos] for k in more})
+        if len(heads) == 1 and not done:
+            push([heads[0]])
+            pos += 1
+            continue
+        p = torch.softmax(logits(), dim=-1)
+        score = {h: p[h].item() for h in heads}
+        if done:
+            score[None] = p[end_idx.to(p.device)].sum().item()  # None: the string ends here
+        total = sum(score.values()) or 1.0
+        for k in alive:
+            probs[k] *= score[options[k][pos] if len(options[k]) > pos else None] / total
+        best = max(score, key=score.get)
+        if best is None:
+            return done[0], probs
+        alive = [k for k in more if options[k][pos] == best]
+        push([best])
+        pos += 1
+
+
+def _open_string(probs: torch.Tensor, open_idx: torch.Tensor) -> tuple[int, float]:
+    """The first token of a string value: the most likely token starting with ` "`, and its probability among
+    those (the value must be a string, so only the choice between them is the model's)."""
+    idx = open_idx.to(probs.device)
+    p = probs[idx]
+    j = int(p.argmax())
+    return int(idx[j]), (p[j] / p.sum().clamp_min(1e-12)).item()
+
+
 def _prefix_free(seqs: list[list[int]]) -> bool:
     return not any(a != b and b[: len(a)] == a for a in seqs for b in seqs) and len({tuple(s) for s in seqs}) == len(seqs)
 
@@ -785,47 +959,82 @@ class _CachedBackend:
         """Decide where the options branch, from logits of the single cache (no extra calls where they agree)."""
         return _choose_by_branch(options, self.run.logits, self.run.push)
 
-    def value(self, quoted: bool) -> tuple[str, list[tuple[str, float]], float]:
-        """Greedy value tokens until the value ends. A closing-quote token is NOT fed: the next decision
-        (`",` vs `"}`) reuses the same logits. For unquoted values the part of the stop token that belongs to
-        the value (e.g. `]` of `]}`) is fed; the rest is written by code."""
+    def choose_quoted(self, options: list[list[int]]) -> tuple[int, list[float]]:
+        return _choose_quoted(options, self.run.logits, self.run.push, self.tc.quote_idx)
+
+    def value(self, quoted: bool, guess: list[int] = ()) -> tuple[str, list[tuple[str, float]], float, str]:
+        """Greedy value tokens until the value ends. The token that ends it is NOT fed: the next decision (`",` vs
+        `"}`, `],` vs `]}`) reuses the same logits. Returns (value text, token probabilities, confidence, pending):
+        `pending` is the part of the end token that belongs to the value (`]` of `]}`, `.` of `."`); it is part of
+        the value text and is written by the code together with the next boundary.
+
+        A string's first token is the most likely one starting with ` "` (` "`, ` "#`, ` ""` ...). With
+        speculation the plain ` "` is guessed (and `guess`, e.g. the space before a number, for other values) and
+        checked in the call that is made anyway, so the model writing the opening costs no extra call."""
         tc, run = self.tc, self.run
         if self.speculative and not self.sources:
             self.sources = tc._draft_sources(self.query, self.tool)
-        sources = self.sources
-        end, value_ids, token_probs, logp = ValueEnd(), [], [], 0.0
-        probs = torch.softmax(run.logits(), dim=-1)
+        end, value_ids, token_probs, logp, skip = ValueEnd(), [], [], 0.0, 0
+
+        def accept(tid: int, p: float) -> None:
+            nonlocal logp
+            value_ids.append(tid)
+            token_probs.append((tc.tok.decode([tid]), round(p, 6)))
+            logp += math.log(max(p, 1e-12))
+            if not quoted:
+                end.feed(tc.tok.decode([tid]))  # guesses never contain `,` `}` `]` `"`: only tracks state
+
+        def step(draft: list[int]) -> tuple[torch.Tensor, int]:
+            """Next-token probabilities after what is queued; with a draft, checked in the same call."""
+            if not draft:
+                return torch.softmax(run.logits(), dim=-1), 0
+            rows, n = run.verify(draft)
+            for j in range(n):
+                accept(draft[j], torch.softmax(rows[j], dim=-1)[draft[j]].item())
+            return torch.softmax(rows[n], dim=-1), n
+
+        if quoted:
+            space_quote = encode(tc.tok, ' "')[0]
+            if self.speculative and run.pending:
+                rows, n = run.verify([space_quote])
+                tid, p_open = _open_string(torch.softmax(rows[0], dim=-1), tc.open_quote_idx)
+                if n:  # ` "` accepted: the prediction after it came with the same call
+                    probs = torch.softmax(rows[1], dim=-1)
+            else:
+                n = 0
+                tid, p_open = _open_string(torch.softmax(run.logits(), dim=-1), tc.open_quote_idx)
+            piece = tc.tok.decode([tid])
+            k = string_end("", piece[2:])
+            if k is not None:  # opened and closed in one token (` ""`, ` "."`): not fed, like any end token
+                return piece[2 : 2 + k], [], p_open, piece[: 2 + k]
+            value_ids, token_probs, logp, skip = [tid], [(piece, round(p_open, 6))], math.log(max(p_open, 1e-12)), 2
+            if not n:
+                run.push([tid])
+                probs, _ = step(tc._draft(value_ids, self.sources) if self.speculative else [])
+        else:
+            probs, _ = step(list(guess) if self.speculative and guess and run.pending else [])
+
         while len(value_ids) <= MAX_VALUE_TOKENS:
             tid = int(probs.argmax())
             piece = tc.tok.decode([tid])
-            if tid == tc.tok.eos_token_id or (quoted and tid in tc.quote_ids):
-                p_end = probs[tc.quote_idx.to(probs.device)].sum().item() if quoted else probs[tid].item()
-                return tc.tok.decode(value_ids), token_probs, math.exp(logp + math.log(max(p_end, 1e-12)))
-            if not quoted:
+            text = tc.tok.decode(value_ids)[skip:]
+            if tid == tc.tok.eos_token_id:
+                return text, token_probs, math.exp(logp + math.log(max(probs[tid].item(), 1e-12))), ""
+            if quoted:
+                k = string_end(text, piece)
+                if k is not None:
+                    p_end = probs[tc.quote_idx.to(probs.device)].sum().item() if k == 0 else probs[tid].item()
+                    return text + piece[:k], token_probs, math.exp(logp + math.log(max(p_end, 1e-12))), piece[:k]
+            else:
                 ended, part = end.feed(piece)
                 if ended:
-                    if part:
-                        value_ids += encode(tc.tok, part)
-                        run.push(encode(tc.tok, part))
-                    return tc.tok.decode(value_ids), token_probs, math.exp(logp + math.log(max(probs[tid].item(), 1e-12)))
+                    return text + part, token_probs, math.exp(logp + math.log(max(probs[tid].item(), 1e-12))), part
             value_ids.append(tid)
             token_probs.append((piece, round(probs[tid].item(), 6)))
             logp += math.log(max(probs[tid].item(), 1e-12))
             run.push([tid])
-            draft = tc._draft(value_ids, sources) if self.speculative else []
-            if not draft:
-                probs = torch.softmax(run.logits(), dim=-1)
-                continue
-            rows, n = run.verify(draft)
-            for j in range(n):  # accepted guesses: identical to what greedy decoding would pick
-                pj = torch.softmax(rows[j], dim=-1)[draft[j]].item()
-                value_ids.append(draft[j])
-                token_probs.append((tc.tok.decode([draft[j]]), round(pj, 6)))
-                logp += math.log(max(pj, 1e-12))
-                if not quoted:
-                    end.feed(tc.tok.decode([draft[j]]))  # guesses never contain `,` `}` `]`: only tracks state
-            probs = torch.softmax(rows[n], dim=-1)
-        return tc.tok.decode(value_ids), token_probs, 0.0  # never ended
+            probs, _ = step(tc._draft(value_ids, self.sources) if self.speculative else [])
+        return tc.tok.decode(value_ids)[skip:], token_probs, 0.0, ""  # never ended
 
 
 class _MultipassBackend:
@@ -853,34 +1062,52 @@ class _MultipassBackend:
         """Same decision rule as cache, but each branch point is a fresh pass over the whole sequence."""
         return _choose_by_branch(options, self.logits, self.push)
 
-    def value(self, quoted: bool) -> tuple[str, list[tuple[str, float]], float]:
+    def choose_quoted(self, options: list[list[int]]) -> tuple[int, list[float]]:
+        return _choose_quoted(options, self.logits, self.push, self.tc.quote_idx)
+
+    def value(self, quoted: bool, guess: list[int] = ()) -> tuple[str, list[tuple[str, float]], float, str]:
+        """Same as the cached backend (no guessing: `guess` is ignored)."""
         tc = self.tc
-        x = torch.tensor([self.ids], device=tc.device)
+        value_ids, token_probs, logp, skip = [], [], 0.0, 0
+        if quoted:  # the opening token, as in the cached backend
+            tid, p_open = _open_string(torch.softmax(self.logits(), dim=-1), tc.open_quote_idx)
+            piece = tc.tok.decode([tid])
+            k = string_end("", piece[2:])
+            if k is not None:
+                return piece[2 : 2 + k], [], p_open, piece[: 2 + k]
+            value_ids, token_probs, logp, skip = [tid], [(piece, round(p_open, 6))], math.log(max(p_open, 1e-12)), 2
+        start = len(self.ids) + len(value_ids)
+        x = torch.tensor([self.ids + value_ids], device=tc.device)
         out = tc.model.generate(
             input_ids=x, attention_mask=torch.ones_like(x), max_new_tokens=MAX_VALUE_TOKENS + 1, do_sample=False,
-            stopping_criteria=StoppingCriteriaList([_StopOnValueEnd(tc, quoted, len(self.ids))]),
+            stopping_criteria=StoppingCriteriaList([_StopOnValueEnd(tc, quoted, start)]),
             output_logits=True, return_dict_in_generate=True,
             pad_token_id=tc.tok.pad_token_id, temperature=None, top_p=None, top_k=None)
-        gen = out.sequences[0, len(self.ids):].tolist()
+        gen = out.sequences[0, start:].tolist()
         self.s["forward_calls"] += len(gen)
-        self.s["positions"] += len(self.ids) + len(gen) - 1  # prefill, then one position per decode step
-        end, value_ids, token_probs, logp = ValueEnd(), [], [], 0.0
+        self.s["positions"] += start + len(gen) - 1  # prefill, then one position per decode step
+        end = ValueEnd()
         for step, tid in enumerate(gen):
             probs = torch.softmax(out.logits[step][0].float(), dim=-1)
             piece = tc.tok.decode([tid])
-            if tid == tc.tok.eos_token_id or (quoted and tid in tc.quote_ids):
-                p_end = probs[tc.quote_idx.to(probs.device)].sum().item() if quoted else probs[tid].item()
-                self.ids = self.ids + value_ids
-                return tc.tok.decode(value_ids), token_probs, math.exp(logp + math.log(max(p_end, 1e-12)))
-            if not quoted:
-                ended, part = end.feed(piece)
+            text = tc.tok.decode(value_ids)[skip:]
+            part = None
+            if tid == tc.tok.eos_token_id:
+                part, p_end = "", probs[tid].item()
+            elif quoted:
+                k = string_end(text, piece)
+                if k is not None:
+                    part = piece[:k]
+                    p_end = probs[tc.quote_idx.to(probs.device)].sum().item() if k == 0 else probs[tid].item()
+            else:
+                ended, cut = end.feed(piece)
                 if ended:
-                    if part:
-                        value_ids += encode(tc.tok, part)
-                    self.ids = self.ids + value_ids
-                    return tc.tok.decode(value_ids), token_probs, math.exp(logp + math.log(max(probs[tid].item(), 1e-12)))
+                    part, p_end = cut, probs[tid].item()
+            if part is not None:
+                self.ids = self.ids + value_ids
+                return text + part, token_probs, math.exp(logp + math.log(max(p_end, 1e-12))), part
             value_ids.append(tid)
             token_probs.append((piece, round(probs[tid].item(), 6)))
             logp += math.log(max(probs[tid].item(), 1e-12))
         self.ids = self.ids + value_ids
-        return tc.tok.decode(value_ids), token_probs, 0.0
+        return tc.tok.decode(value_ids)[skip:], token_probs, 0.0, ""

@@ -1,0 +1,13 @@
+# BFCL small set: 600 BFCL live requests with a fitting function + 400 where none fits (1,000 examples = 125
+# steps), each with its own functions. Built by src/scripts/build_bfcl_data.py; the benchmark's functions and
+# queries are excluded. Held-out checks on data/eval_bfcl.jsonl (100 BFCL live requests not used for training).
+# Base model: --base-model or $TOOL_CALLER_BASE. Output: outputs/<base>-lora-bfcl_s.
+train_path: data/train_bfcl_s.jsonl
+eval_path: data/eval_bfcl.jsonl
+epochs: 1
+batch_size: 8
+grad_accum: 1
+lr: 3.0e-4
+eval_limit: 0         # all 100 held-out requests
+log_every: 25
+eval_every: 25

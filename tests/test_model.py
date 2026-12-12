@@ -76,6 +76,23 @@ def test_json_spec_is_exact_on_the_base_model(base_fp32):
         assert spec.text == plain.text and spec.arguments == plain.arguments, q
 
 
+def test_full_spec_is_exact_on_the_base_model(base_fp32):
+    """full+spec: same text as one-token-per-call generation and the same call as full-json, in fewer model calls."""
+    from toolflash import schema
+
+    specs = schema.normalize_all(FUNCTIONS)
+    calls_plain = calls_spec = 0
+    for q in QUERIES:
+        plain = base_fp32._call_full_spec(q, specs, speculative=False)
+        spec = base_fp32._call_full_spec(q, specs, speculative=True)
+        ref = base_fp32.call(q, FUNCTIONS, mode="full-json")
+        assert spec.text == plain.text, q  # exact: guessing never changes the text
+        assert (spec.tool, spec.arguments) == (ref.tool, ref.arguments), q
+        calls_plain += plain.stats["forward_calls"]
+        calls_spec += spec.stats["forward_calls"]
+    assert calls_spec < calls_plain
+
+
 def test_all_decoders_agree_on_the_trained_adapter():
     from toolflash.model import ToolCaller
 
@@ -99,7 +116,7 @@ def test_learned_adapter_needs_no_function_list():
 
     adapter = Path(default_adapter() + "-learned")
     if not (adapter / "adapter_config.json").exists():
-        pytest.skip(f"needs a learned-set adapter at {adapter} (configs/learned.yaml)")
+        pytest.skip(f"needs a learned-set adapter at {adapter} (configs/tools.yaml --prompt learned)")
     tc = ToolCaller.load(str(adapter))
     tc.model = tc.model.float()
     for q, tool in [("What is 17.5% of 2,340?", "calculator"), ("temperature in Oslo tomorrow", "get_weather"),
