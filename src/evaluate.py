@@ -5,11 +5,13 @@ from __future__ import annotations
 import statistics
 import time
 
-import torch
-
-from .common import ece
+from .common import ece, sync_device
 from .data import EVAL_ONLY_CITIES, ToolExample
 from .tools import NONE, safe_eval
+
+
+def _norm_args(d: dict) -> dict[str, str]:
+    return {k: str(v).strip().lower() for k, v in d.items()}
 
 
 def args_correct(ex: ToolExample, args: dict | None) -> bool:
@@ -23,19 +25,18 @@ def args_correct(ex: ToolExample, args: dict | None) -> bool:
         except Exception:  # noqa: BLE001
             return False
         return abs(want - got) <= 1e-6 * max(1.0, abs(want))
-    norm = lambda d: {k: str(v).strip().lower() for k, v in d.items()}  # noqa: E731
-    return norm(ex.arguments) == norm(args)
+    return _norm_args(ex.arguments) == _norm_args(args)
 
 
 def evaluate(tc, examples: list[ToolExample], verbose: bool = True, mode: str = "cache+spec") -> dict:
+    if not examples:
+        return {"summary": {"n": 0}, "errors": []}
     rows, secs = [], []
-    sync = (torch.mps.synchronize if tc.device.type == "mps" else
-            torch.cuda.synchronize if tc.device.type == "cuda" else (lambda: None))
     for i, ex in enumerate(examples):
-        sync()
+        sync_device(tc.device)
         t0 = time.perf_counter()
         c = tc.call(ex.query, ex.functions + [NONE] if ex.functions else None, mode=mode)
-        sync()
+        sync_device(tc.device)
         secs.append(time.perf_counter() - t0)
         rows.append((ex, c))
         if verbose and (i + 1) % 25 == 0:

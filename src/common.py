@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import os
 import json
+import os
 import string
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +28,14 @@ def pick_device(device: str | None = None) -> torch.device:
     if torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
+
+
+def sync_device(device: torch.device) -> None:
+    """Block until queued GPU/MPS work finishes (for accurate timing)."""
+    if device.type == "mps":
+        torch.mps.synchronize()
+    elif device.type == "cuda":
+        torch.cuda.synchronize()
 
 
 def pick_dtype(device: torch.device) -> torch.dtype:
@@ -79,7 +87,7 @@ def load_model(path: str | Path | None = None, device: str | None = None, base_m
 def check_model_path(parser: argparse.ArgumentParser, model: str) -> None:
     """Fail clearly on a missing local model dir, instead of letting it be looked up on the HF Hub (401)."""
     p = Path(model).expanduser()
-    looks_local = model.startswith((".", "/", "~")) or p.parts[0] in ("outputs", "checkpoints", "models")
+    looks_local = model.startswith((".", "/", "~")) or (bool(p.parts) and p.parts[0] in ("outputs", "checkpoints", "models"))
     if looks_local and not p.exists():
         others = sorted(str(d.parent) for d in Path("outputs").glob("*/adapter_config.json")) if Path("outputs").exists() else []
         hint = f" Trained models found: {', '.join(others)} (pass one with --model)." if others else ""

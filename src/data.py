@@ -190,4 +190,4 @@ def save(examples: list[ToolExample], path: str | Path) -> None:
 
 def load(path: str | Path) -> list[ToolExample]:
     with open(path) as f:
-        return [ToolExample.from_dict(json.loads(l)) for l in f if l.strip()]
+        return [ToolExample.from_dict(json.loads(line)) for line in f if line.strip()]

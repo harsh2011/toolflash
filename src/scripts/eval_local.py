@@ -26,7 +26,7 @@ from toolflash.model import MODES, ToolCaller
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=None, help="base short name, HF id or adapter folder (default: default base)")
-    ap.add_argument("--modes", nargs="+", default=MODES)
+    ap.add_argument("--modes", nargs="+", default=MODES, choices=MODES)
     ap.add_argument("--data", default="data/eval.jsonl")
     ap.add_argument("--limit", type=int, default=100, help="requests (fixed sample; 0 = all)")
     ap.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"])
@@ -38,6 +38,8 @@ def main():
     examples = load(a.data)
     if a.limit:
         examples = random.Random(0).sample(examples, min(a.limit, len(examples)))
+    if not examples:
+        raise SystemExit(f"no examples found in {a.data}")
     torch.set_grad_enabled(False)
     tc = ToolCaller.load(a.model)
     if a.dtype == "float32":

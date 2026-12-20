@@ -5,11 +5,10 @@ import random
 
 import pytest
 
-from toolflash.models import hf_id
-
 from toolflash.data import CALC, EVAL_ONLY_CITIES, generate
-from toolflash.evaluate import args_correct
-from toolflash.model import END, TOOL_ORDER, answer_segments, boundary_text, build_chat
+from toolflash.evaluate import args_correct, evaluate
+from toolflash.model import END, MODES, TOOL_ORDER, answer_segments, boundary_text, build_chat
+from toolflash.models import hf_id
 from toolflash.tools import NONE, render_tool, safe_eval, validate_args
 
 
@@ -31,6 +30,8 @@ def test_validate_args():
     assert "missing required 'location'" in validate_args("get_weather", {"date": "today"})
     assert validate_args("get_weather", {"location": "Paris", "unit": "kelvin"})
     assert validate_args("get_weather", {"location": "Paris", "zip": "75001"})
+    assert validate_args("get_weather", {"location": "   "})
+    assert validate_args("get_weather", {"location": 123})
     assert validate_args(NONE, {}) == []
 
 
@@ -328,8 +329,6 @@ def test_model_selection():
 
 def test_training_example_with_its_own_functions():
     """BFCL-style training examples: their functions in random order, `none` last, gold function's arguments."""
-    import random
-
     from transformers import AutoTokenizer
 
     from toolflash.data import ToolExample
@@ -379,8 +378,6 @@ def test_learned_prompt_has_no_function_list():
 
 
 def test_learned_training_target():
-    import random
-
     from transformers import AutoTokenizer
 
     from toolflash.data import ToolExample
@@ -405,9 +402,6 @@ def test_choose_quoted_scores_the_end_of_a_string_as_all_quote_tokens():
     COMEDY, DASH, DRAMA, HORROR, Q_COMMA, Q = 1, 2, 3, 4, 5, 6
     opts = [[COMEDY], [COMEDY, DASH, DRAMA], [HORROR]]
     pushed = []
-
-    def logits_with(p):
-        return lambda: torch.log(torch.tensor(p))
 
     # first: Comedy (0.9) vs Horror; then the string ends (`",` 0.5 + `"` 0.1) rather than going on with `-` (0.3)
     steps = iter([[.01, .9, .01, .01, .05, .01, .01], [.05, .01, .3, .02, .02, .5, .1]])
@@ -438,3 +432,20 @@ def test_open_string_picks_among_tokens_starting_with_a_quote():
     probs = torch.tensor([0.5, 0.2, 0.25, 0.05])  # token 0 (e.g. ` {`) is likelier, but only 1..3 open a string
     tid, p = _open_string(probs, torch.tensor([1, 2, 3]))
     assert tid == 2 and abs(p - 0.25 / 0.5) < 1e-6
+
+
+def test_cli_and_bfcl_modes_stay_in_sync():
+    import sys
+
+    from toolflash.cli import MODE_CHOICES
+
+    sys.path.insert(0, "src/scripts")
+    from benchmark_bfcl import BFCL_MODES
+
+    assert MODE_CHOICES == MODES
+    assert "learned" not in BFCL_MODES
+    assert BFCL_MODES == [m for m in MODES if m != "learned"]
+
+
+def test_evaluate_handles_empty_examples():
+    assert evaluate(None, [], verbose=False) == {"summary": {"n": 0}, "errors": []}
