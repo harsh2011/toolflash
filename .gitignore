@@ -6,3 +6,4 @@ outputs/
 .DS_Store
 build/
 *.egg-info/
+.env

@@ -417,6 +417,101 @@ are slow. Logs: `outputs/logs/`; per-request results: `outputs/bfcl/<model>/`.
 - **4B is the default:** it matches 2B and is close to 9B/27B on accuracy, and fits on one 24 GB GPU in float32,
   which the exactness tests need.
 
+### 5.1 Hosted APIs: Gemini and OpenAI (Decisions API + two-stage vs `full-json`)
+
+The same two-stage idea maps directly to hosted **Decisions APIs**, which score a closed set of choices in a single
+pass with **zero output tokens** (no KV-cache manipulation required):
+
+- **Stage 1 (Decision):** call the provider's Decisions API with only each function's name and description plus `none`
+  (`POST /v1beta/decisions` on `gemini-decision-2`, or `POST /v1/decisions` on `gpt-6-luna`). If `none` wins, stop
+  here — zero generative model tokens are spent.
+- **Stage 2 (Arguments):** only when a function is chosen, send only that function's parameter JSON (`PARAMS_PROMPT`)
+  to the generative model (`gemini-4-hydrogen` at `thinkingLevel="LOW"`, or `gpt-6-luna` at `reasoning_effort="low"`)
+  with JSON output mode.
+- **`full-json` baseline:** one-stage `FULL_JSON_PROMPT` with every function's full signature and parameter
+  descriptions sent directly to `gemini-4-hydrogen` or `gpt-6-luna`.
+
+Measured on the exact same **100 BFCL quick-check requests** (50 `multiple`, 50 `irrelevance`), 2026-12-21:
+
+| Provider & Approach | Stage 1 → Stage 2 | Right function | Fully correct (`multiple`) | Valid | Declines (`irrelevance`) | **Overall** | Median latency (`mult` / `irr`) | Mean tokens (`dec_in` / `llm_in` / `out+thk`) | Cost / 1M reqs |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|
+| **Gemini `full-json`** | `gemini-4-hydrogen` | 100% | **96%** | 100% | **92%** | **94%** | 2.52 s (2.48 / 2.52) | 0 / 358 / 123 | $1,460.94 |
+| **Gemini `decision+hydrogen`** | `gemini-decision-2` → `gemini-4-hydrogen` | 100% | 94% | 100% | 90% | 92% | 2.08 s (2.85 / **0.33**) | 159 / 166 / 68 | **$777.34** |
+| **OpenAI `full-json`** | `gpt-6-luna` | 98% | 88% | 100% | 90% | 89% | 1.54 s (1.57 / 1.47) | 0 / 245 / 48 | $48.54 |
+| **OpenAI `decision+luna`** | `gpt-6-luna` (`/v1/decisions`) → `gpt-6-luna` | **100%** | **92%** | 99% | 88% | **90%** | 2.99 s (3.51 / **0.24**) | 190 / 113 / 27 | **$43.64** |
+| *Cross-provider `decision+luna`* | `gemini-decision-2` → `gpt-6-luna` | *100%* | *92%* | *100%* | *90%* | *91%* | *1.43 s (1.66 / 0.30)* | *159 / 111 / 27* | *$40.25* |
+
+- **Decisions API Stage 1 latency is ~0.24–0.35 s** with 0 output/reasoning tokens: on `irrelevance`, `decision+hydrogen`
+  is **7.6× faster** than Hydrogen `full-json` (0.33 s vs 2.52 s) and OpenAI `decision+luna` is **6.1× faster** than
+  Luna `full-json` (0.24 s vs 1.47 s). *(In the pure-OpenAI run, Stage 2 `gpt-6-luna` saw transient 3.20 s median API
+  latency vs 1.30–1.55 s in the earlier runs; Stage 1 itself stayed at 0.25 s.)*
+- **On `gpt-6-luna`, adding the Decisions API improves accuracy:** `multiple` rises from 88% to **92%** (right function
+  98% → 100%) and overall rises from 89% to **90%** (91% with `gemini-decision-2`).
+- **On `gemini-4-hydrogen`, `full-json` leads by 2 points (94% vs 92%):** one formatting difference on `multiple`
+  (`"en"` vs `"English"` on `multiple_149`) and two `irrelevance` requests (`irrelevance_222`, `irrelevance_130`) where
+  the description sounded plausible and only missing required parameters revealed the mismatch — the same trade-off
+  noted in [3.3](#33-full-bfcl-v3-on-qwen35-9b-compared-with-published-models).
+- **No 25-function ceiling:** `gemini-decision-2` supports up to 255 choices per request and OpenAI `/v1/decisions`
+  supports up to 400 questions per request.
+
+Reproduce (requires `GEMINI_API_KEY` and/or `OPENAI_API_KEY` in the environment or `.env`):
+
+```bash
+uv run python src/scripts/benchmark_gemini_bfcl.py --quick-check
+uv run python src/scripts/benchmark_openai_bfcl.py --quick-check
+```
+
+Result files: `outputs/bfcl/gemini/quick_check.json`, `outputs/bfcl/openai-luna/quick_check.json`,
+`outputs/bfcl/openai-luna/quick_check_gemini_decision.json`.
+
+### 5.2 Cost savings of the two-call approach
+
+Standard uncached API pricing (per 1M tokens, December 2026):
+
+| Model | Input ($ / 1M tokens) | Output + reasoning ($ / 1M tokens) |
+|---|---:|---:|
+| `gemini-decision-2` (`/v1beta/decisions`) | $0.10 | $0.00 (0 output tokens) |
+| `gemini-4-hydrogen` | $1.50 | $7.50 |
+| `gpt-6-luna` (`/v1/decisions`) | $0.10 | $0.00 (0 output tokens) |
+| `gpt-6-luna` (`/v1/chat/completions`) | $0.10 | $0.50 |
+
+**Measured cost on the 100 quick-check requests (per 1M requests):**
+
+| Split | Hydrogen `full-json` → `decision+hydrogen` | OpenAI Luna `full-json` → `decision+luna` |
+|---|---|---|
+| **Overall (50/50)** | $1,460.94 → **$777.34** (**−46.8%**, −$683.60) | $48.54 → **$43.64** (**−10.1%**, −$4.90) |
+| **`multiple` (tool calls only, 2–4 tools)** | $1,786.20 → **$1,367.21** (**−23.5%**) | $59.31 → $62.77 (+5.8%) |
+| **`irrelevance` (declines)** | $1,135.68 → **$187.46** (**−83.5%**) | $37.77 → **$24.52** (**−35.1%**) |
+
+Cross-provider, `decision+luna` ($40.25–$43.64 / 1M requests, 90–91% accuracy) is **33–36× cheaper (−97%)** than
+Hydrogen `full-json` ($1,460.94 / 1M requests, 94% accuracy).
+
+**How savings scale with number of tools `N`:** using the measured BFCL per-tool token slopes from
+[4. Prompt size vs number of functions](#4-prompt-size-vs-number-of-functions) (~79 tokens/tool for full signatures vs
+~21 tokens/tool for name + description; Stage 2 input stays constant at ~220 tokens regardless of `N`), projected cost
+per **1M requests**:
+
+| Tools `N` | Decline rate | Hydrogen `full-json` | `decision+hydrogen` | **Hydrogen savings** | Luna `full-json` | `decision+luna` (OpenAI) | **Luna savings** |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 0% | $1,584 | $1,240 | **−21.7%** | $57.76 | $61.14 | +5.9% |
+| 4 | 0% | $1,821 | $1,245 | **−31.7%** | $73.56 | $65.34 | **−11.2%** |
+| 10 | 0% | $2,532 | $1,257 | **−50.4%** | $120.96 | $77.94 | **−35.6%** |
+| 25 | 0% | $4,310 | $1,289 | **−70.1%** | $239.46 | $109.44 | **−54.3%** |
+| 100 | 0% | $13,197 | $1,446 | **−89.0%** | $831.96 | $266.94 | **−67.9%** |
+| 2 | 20% | $1,499 | $995 | **−33.6%** | $56.19 | $52.45 | **−6.7%** |
+| 10 | 20% | $2,447 | $1,012 | **−58.6%** | $119.39 | $69.25 | **−42.0%** |
+| 25 | 20% | $4,225 | $1,043 | **−75.3%** | $237.89 | $100.75 | **−57.6%** |
+| 100 | 20% | $13,112 | $1,201 | **−90.8%** | $830.39 | $258.25 | **−68.9%** |
+| 10 | 50% | $2,320 | $644 | **−72.2%** | $117.03 | $56.22 | **−52.0%** |
+| 25 | 50% | $4,097 | $676 | **−83.5%** | $235.53 | $87.72 | **−62.8%** |
+| 100 | 50% | $12,985 | $833 | **−93.6%** | $828.03 | $245.22 | **−70.4%** |
+
+Two-stage saves money on Hydrogen starting at **2 tools even with 0% declines** (because `gemini-decision-2` input is
+15× cheaper than Hydrogen input and Stage 2 emits fewer output/thinking tokens), and on OpenAI Luna starting at **3–4
+tools (0% declines)** or **2 tools (20% declines)**, scaling to **68–94% savings at 100 tools**. *(Prompt caching can
+reduce `full-json` input costs when the tool catalog is completely static, though two-stage still saves on declined
+requests, output/reasoning tokens, and dynamic tool sets.)*
+
 ## 6. How it works
 
 ### 6.1 The approaches
@@ -562,10 +657,12 @@ src/                        the `toolflash` package (installed under that name; 
   data.py, train.py         synthetic data and LoRA training
   evaluate.py, cli.py       evaluation, `toolflash` CLI
   scripts/
-    benchmark_bfcl.py       BFCL benchmark (download, run, score, summary)
-    build_bfcl_data.py      BFCL training data (small, full) and validation set, from BFCL live
-    eval_local.py           fixed-set eval on data/eval.jsonl (built-in tools), several modes
-    make_report.py          results report: outputs/report.md (README tables are written by hand)
+    benchmark_bfcl.py         BFCL benchmark (download, run, score, summary)
+    benchmark_gemini_bfcl.py  BFCL benchmark for Gemini Decisions API + Gemini 4 Hydrogen
+    benchmark_openai_bfcl.py  BFCL benchmark for OpenAI Decisions API + OpenAI Luna (gpt-6-luna)
+    build_bfcl_data.py        BFCL training data (small, full) and validation set, from BFCL live
+    eval_local.py             fixed-set eval on data/eval.jsonl (built-in tools), several modes
+    make_report.py            results report: outputs/report.md (README tables are written by hand)
 configs/                    tools.yaml (your tools; --prompt learned for the learned mode), bfcl_s.yaml (BFCL
                             small set), bfcl_f.yaml (BFCL full set)
 examples/functions.json     example function schemas for `toolflash call --functions`
