@@ -109,7 +109,6 @@ def test_all_decoders_agree_on_the_trained_adapter():
             assert (c.tool, c.arguments) == (ref.tool, ref.arguments), (q, mode)
 
 
-@pytest.mark.model
 def test_learned_adapter_needs_no_function_list():
     """A learned-set adapter picks the right tool and valid arguments from the request alone."""
     from toolflash.model import ToolCaller

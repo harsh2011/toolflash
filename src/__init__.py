@@ -1,7 +1,6 @@
-"""Tool caller on a small Qwen model (base model chosen in models.py; built-in tools: calculator, get_weather).
+"""Function calling with small Qwen models (base model chosen in models.py; built-in demo tools: calculator, get_weather).
 
-The first token chooses the tool (probability per tool). Then the tool's fixed parameters are filled
-one by one: the code writes the JSON structure, and the model generates only the values.
+Decides which function to call (or none), then produces its arguments as JSON via schema-guided or speculative decoding.
 """
 
 

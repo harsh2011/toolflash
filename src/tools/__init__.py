@@ -24,20 +24,16 @@ def render_tool(name: str) -> str:
 
 
 def validate_args(tool: str, args: Any) -> list[str]:
-    """Problems with `args` for `tool` (empty list means valid)."""
-    if tool == NONE:
-        return [] if args in (None, {}) else ["'none' takes no arguments"]
-    if not isinstance(args, dict):
-        return ["arguments must be a JSON object"]
-    spec = TOOLS[tool]["parameters"]
-    errs = [f"missing required '{k}'" for k, d in spec.items() if d["required"] and k not in args]
-    errs += [f"unknown argument '{k}'" for k in args if k not in spec]
+    """Problems with `args` for a built-in `tool` (empty list means valid)."""
+    from ..schema import from_builtin, validate
+
+    spec = from_builtin(tool)
+    errs = validate(spec, args)
+    if tool == NONE or not isinstance(args, dict):
+        return errs
     for k, v in args.items():
-        if k in spec:
-            if not isinstance(v, str) or not v.strip():
-                errs.append(f"'{k}' must be a non-empty string")
-            elif "enum" in spec[k] and v not in spec[k]["enum"]:
-                errs.append(f"'{k}' must be one of {spec[k]['enum']}")
+        if k in spec["parameters"] and isinstance(v, str) and not v.strip():
+            errs.append(f"'{k}' must be a non-empty string")
     if tool == "calculator" and not errs:
         try:
             safe_eval(args["expression"])

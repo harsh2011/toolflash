@@ -28,19 +28,25 @@ class BaseModel:
     lora_targets: tuple[str, ...] = field(default=())  # empty = every linear layer except lm_head
 
 
+_QWEN35_LORA_TARGETS = (
+    "q_proj", "k_proj", "v_proj", "o_proj",       # full-attention layers
+    "in_proj_qkv", "in_proj_z", "out_proj",       # Gated DeltaNet (linear-attention) layers
+    "gate_proj", "up_proj", "down_proj",          # MLP
+)
+
 BASE_MODELS: dict[str, BaseModel] = {m.name: m for m in [
     BaseModel("qwen3-0.6b", "Qwen/Qwen3-0.6B",
-              "0.6B, 28 standard attention layers. Default: smallest, fast on Mac (no fallback kernels)."),
+              "0.6B, 28 standard attention layers. Smallest and fastest on Mac (no fallback kernels)."),
     BaseModel("qwen3.5-0.8b", "Qwen/Qwen3.5-0.8B",
               "0.8B, 18 Gated DeltaNet + 6 full-attention layers. Slow PyTorch fallback kernels on Mac.",
-              ("q_proj", "k_proj", "v_proj", "o_proj",       # full-attention layers
-               "in_proj_qkv", "in_proj_z", "out_proj",       # Gated DeltaNet (linear-attention) layers
-               "gate_proj", "up_proj", "down_proj")),        # MLP
+              _QWEN35_LORA_TARGETS),
+    *(
+        BaseModel(f"qwen3.5-{size}", f"Qwen/Qwen3.5-{size.upper()}",
+                  f"{size.upper()}, same architecture as qwen3.5-0.8b (Gated DeltaNet + full attention).",
+                  _QWEN35_LORA_TARGETS)
+        for size in ("2b", "4b", "9b", "27b")
+    ),
 ]}
-_T = BASE_MODELS["qwen3.5-0.8b"].lora_targets
-for _n, _p, _note in [("2b", "2B", "2B"), ("4b", "4B", "4B"), ("9b", "9B", "9B"), ("27b", "27B", "27B")]:
-    BASE_MODELS[f"qwen3.5-{_n}"] = BaseModel(f"qwen3.5-{_n}", f"Qwen/Qwen3.5-{_p}",
-                                           f"{_note}, same architecture as qwen3.5-0.8b (Gated DeltaNet + full attention).", _T)
 DEFAULT_BASE = "qwen3.5-4b"
 
 

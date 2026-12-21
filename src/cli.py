@@ -9,9 +9,8 @@ from collections import Counter
 from pathlib import Path
 
 from . import models
-from .common import check_model_path
 
-MODE_CHOICES = ["full-json", "full+spec", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # toolflash.model.MODES
+MODE_CHOICES = ["full-json", "full+spec", "multipass", "cache", "cache+spec", "json+spec", "learned"]  # matches model.MODES
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -57,7 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--device")
 
     a = p.parse_args(argv)
-    if getattr(a, "model", "x") is None:
+    if hasattr(a, "model") and a.model is None:
         a.model = models.default_adapter()
 
     if a.cmd == "build-data":
@@ -77,6 +76,7 @@ def main(argv: list[str] | None = None) -> None:
                                     prompt=a.prompt))
 
     elif a.cmd == "eval":
+        from .common import check_model_path
         from .data import load
         from .evaluate import evaluate
         from .model import ToolCaller
@@ -95,6 +95,7 @@ def main(argv: list[str] | None = None) -> None:
             Path(a.report).write_text(json.dumps(report, indent=2, ensure_ascii=False))
 
     elif a.cmd == "call":
+        from .common import check_model_path
         from .model import ToolCaller
 
         check_model_path(p, a.model)

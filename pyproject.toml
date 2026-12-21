@@ -1,7 +1,7 @@
 [project]
 name = "toolflash"
 version = "0.1.0"
-description = "A two-tool caller on Qwen3.5-0.8B: tool probabilities from the first token, then schema-guided generation of the tool's parameter values."
+description = "Fast function calling with small Qwen models: scored tool selection and schema-guided or speculative JSON decoding."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

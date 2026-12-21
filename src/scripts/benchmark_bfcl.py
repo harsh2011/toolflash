@@ -1,4 +1,4 @@
-"""Benchmark the five approaches on the Berkeley Function Calling Leaderboard (BFCL v3), untrained base model.
+"""Benchmark the decoding approaches on the Berkeley Function Calling Leaderboard (BFCL v3).
 
 Categories:
   multiple     200 requests, 2-4 candidate functions each; exactly one is right (tests the function decision
@@ -30,8 +30,11 @@ from pathlib import Path
 import torch
 
 from toolflash import models
+from toolflash.common import sync_device
 from toolflash.model import MODES, ToolCaller
 from toolflash.tools import NONE
+
+BFCL_MODES = [m for m in MODES if m != "learned"]  # learned mode only works on its trained fixed tool set
 
 REPO = "gorilla-llm/Berkeley-Function-Calling-Leaderboard"
 QUICK_CHECK_PER_CATEGORY = 50  # quick check: 50 `multiple` + 50 `irrelevance` requests
@@ -55,12 +58,12 @@ FILES = sorted({f for pair in CATEGORIES.values() for f in pair if f})
 DATA = Path("data/bfcl")
 
 
-def download() -> None:
+def download(files: list[str] = FILES) -> None:
     """Fetch the BFCL files from the Hugging Face dataset repo (once; kept in data/bfcl)."""
     from huggingface_hub import hf_hub_download
 
     DATA.mkdir(parents=True, exist_ok=True)
-    for f in FILES:
+    for f in files:
         out = DATA / f.replace("/", "_")
         if not out.exists():
             out.write_bytes(Path(hf_hub_download(REPO, f, repo_type="dataset")).read_bytes())
@@ -144,12 +147,6 @@ def call_correct(call, gold: dict) -> bool:
 
 # ---- run -----------------------------------------------------------------------------------------------
 
-def sync(tc):
-    if tc.device.type == "mps":
-        torch.mps.synchronize()
-    elif tc.device.type == "cuda":
-        torch.cuda.synchronize()
-
 
 def main():
     ap = argparse.ArgumentParser()
@@ -162,7 +159,7 @@ def main():
     ap.add_argument("--quick-check", action="store_true",
                     help="quick check: a fixed sample of 50 requests per category (100 total), "
                          "saved to outputs/bfcl/<model>/quick_check.json")
-    ap.add_argument("--modes", nargs="+", default=MODES)
+    ap.add_argument("--modes", nargs="+", default=BFCL_MODES, choices=BFCL_MODES)
     ap.add_argument("--out", help="default: outputs/bfcl/<model>/results.json (quick_check.json with --quick-check)")
     ap.add_argument("--dtype", default="float32", choices=["float32", "bfloat16"],
                     help="float32 makes the speculative modes token-for-token exact (bfloat16 rounding can flip "
@@ -189,6 +186,9 @@ def main():
     total = len(exs)
     exs = [e for e in exs if e["id"] not in done]
     print(f"{len(done)} requests already done, {len(exs)} to run", flush=True)
+    if not exs:
+        summarize(rows, a.modes)
+        return
     tc = ToolCaller.load(a.model)
     if a.dtype == "float32":
         tc.model = tc.model.float()
@@ -201,19 +201,19 @@ def main():
         tools = e["functions"] + [NONE]
         for m in a.modes:
             tc.reset_prefix_cache()  # every BFCL request has its own functions: no mode may reuse another's prompt
-            sync(tc)
+            sync_device(tc.device)
             t0 = time.perf_counter()
             try:
                 c = tc.call(e["query"], tools, mode=m)
             except Exception as ex:  # noqa: BLE001 - e.g. more functions than letters (two-stage lists hold 25 + none)
-                sync(tc)
+                sync_device(tc.device)
                 gold_tool = next(iter(e["gold"])) if e["gold"] else NONE
                 rows.append({"id": e["id"], "category": e["category"], "mode": m, "seconds": round(time.perf_counter() - t0, 4),
                              "tool": NONE, "gold_tool": gold_tool, "tool_ok": False, "call_ok": False, "valid": False,
                              "errors": [f"{type(ex).__name__}: {ex}"], "arguments": {}, "text": "", "tool_confidence": 0.0,
                              "forward_calls": 0, "positions": 0, "failed": True})
                 continue
-            sync(tc)
+            sync_device(tc.device)
             dt = time.perf_counter() - t0
             gold_tool = next(iter(e["gold"])) if e["gold"] else NONE
             rows.append({
@@ -233,20 +233,25 @@ def main():
     summarize(rows, a.modes)
 
 
+def _pct(xs: list[dict], key: str) -> float:
+    return 100 * sum(x[key] for x in xs) / max(len(xs), 1)
+
+
 def summarize(rows: list[dict], modes: list[str]) -> None:
     n = len({x["id"] for x in rows})
     cats = [c for c in CATEGORIES if any(x["category"] == c for x in rows)]
     print(f"\nBFCL v3, {n} requests, model output scored per mode (right function / fully correct call; "
           f"irrelevance: declined)")
     print(f"{'mode':11}" + "".join(f"{c:>22}" for c in cats) + "   time(med)  calls")
-    pct = lambda xs, k: 100 * sum(x[k] for x in xs) / max(len(xs), 1)  # noqa: E731
     for m in modes:
         r = [x for x in rows if x["mode"] == m]
+        if not r:
+            continue
         cells = []
         for c in cats:
             xs = [x for x in r if x["category"] == c]
-            cells.append(f"{pct(xs, 'call_ok'):.1f}%" if is_irrelevance(c)
-                         else f"{pct(xs, 'tool_ok'):.1f}% / {pct(xs, 'call_ok'):.1f}%")
+            cells.append(f"{_pct(xs, 'call_ok'):.1f}%" if is_irrelevance(c)
+                         else f"{_pct(xs, 'tool_ok'):.1f}% / {_pct(xs, 'call_ok'):.1f}%")
         print(f"{m:11}" + "".join(f"{x:>22}" for x in cells) +
               f"   {statistics.median(x['seconds'] for x in r):7.3f}s {statistics.mean(x['forward_calls'] for x in r):6.1f}")
 

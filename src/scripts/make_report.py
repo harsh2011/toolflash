@@ -1,4 +1,4 @@
-"""Build the results report from saved runs: outputs/report.md, and the generated block of README.md.
+"""Build the results report from saved runs: outputs/report.md.
 
 Reads outputs/bfcl/<model>/quick_check.json (src/scripts/benchmark_bfcl.py --quick-check) for the report's base models
 (REPORT_BASES) and their LoRA adapters, into one benchmark table, and measures one-stage vs two-stage prompt sizes on the
@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import random
 import statistics
 import sys
 from pathlib import Path
@@ -23,10 +24,29 @@ from toolflash import models, schema  # noqa: E402
 from toolflash.common import LETTERS  # noqa: E402
 from toolflash.model import build_prompt, encode, params_turn  # noqa: E402
 
-START, END = "<!-- report:start -->", "<!-- report:end -->"
 # The prompt used before the two-stage change: every function's full signature, letters, answer on the next line.
 ONE_STAGE_SYSTEM = ("You are a tool-calling model. Pick the tool for the user's request by writing its letter. "
                     "If that tool takes arguments, write them on the next line as one JSON object. Write nothing else.")
+
+
+def _tok_len(tok, text: str) -> int:
+    return len(encode(tok, text))
+
+
+def _mean(xs: list[float]) -> float:
+    return sum(xs) / len(xs)
+
+
+def _med(xs: list[float]) -> float:
+    return statistics.median(xs) if xs else 0
+
+
+def _avg(xs: list[dict], key: str) -> float:
+    return sum(x[key] for x in xs) / len(xs)
+
+
+def _code_block(text: str) -> list[str]:
+    return ["```", text.rstrip("\n"), "```"]
 
 
 def one_stage_prompt(tok, query: str, tools: list) -> str:
@@ -38,18 +58,16 @@ def one_stage_prompt(tok, query: str, tools: list) -> str:
 
 def prompt_sizes(tok, requests: list[tuple[str, list, str]]) -> dict:
     """requests: (query, tools, gold tool name). Median token counts."""
-    n = lambda text: len(encode(tok, text))  # noqa: E731
     one, dec, par, tot = [], [], [], []
     for q, tools, gold in requests:
-        one.append(n(one_stage_prompt(tok, q, tools)))
-        d = n(build_prompt(tok, q, tools))
-        p = 0 if gold == "none" else n(params_turn(tok, next(t for t in tools if schema.normalize(t)["name"] == gold)))
+        one.append(_tok_len(tok, one_stage_prompt(tok, q, tools)))
+        d = _tok_len(tok, build_prompt(tok, q, tools))
+        p = 0 if gold == "none" else _tok_len(tok, params_turn(tok, next(t for t in tools if schema.normalize(t)["name"] == gold)))
         dec.append(d)
         tot.append(d + p)
         if p:
             par.append(p)
-    med = lambda xs: statistics.median(xs) if xs else 0  # noqa: E731
-    return {"one": med(one), "dec": med(dec), "par": med(par), "tot": med(tot),
+    return {"one": _med(one), "dec": _med(dec), "par": _med(par), "tot": _med(tot),
             "one_range": (min(one), max(one)), "dec_range": (min(dec), max(dec))}
 
 
@@ -63,29 +81,28 @@ def prompt_example(tok) -> list[str]:
     gold = next(iter(e["gold"]))
     fn = next(f for f in e["functions"] if f["name"] == gold)
     one, dec, par = one_stage_prompt(tok, e["query"], tools), build_prompt(tok, e["query"], tools), params_turn(tok, fn)
-    n = lambda t: len(encode(tok, t))  # noqa: E731
-    letter = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[[f["name"] for f in e["functions"]].index(gold)]
-    block = lambda t: ["```", t.rstrip("\n"), "```"]  # noqa: E731
+    n_one, n_dec, n_par = _tok_len(tok, one), _tok_len(tok, dec), _tok_len(tok, par)
+    letter = LETTERS[[f["name"] for f in e["functions"]].index(gold)]
     return [
         "#### What the prompts look like", "",
         f"Request `{EXAMPLE_ID}`: *\"{e['query']}\"*, with {len(e['functions'])} functions plus `none`. "
         f"Exact text as the model receives it (`{tok.name_or_path}` chat template):", "",
-        f"**One stage: {n(one)} tokens** (the earlier format). Every function with its full signature, then one line "
+        f"**One stage: {n_one} tokens** (the earlier format). Every function with its full signature, then one line "
         "per parameter description; the model answers with a letter and, on the next line, the arguments. Every "
         "function's parameters are read, although only one function is used.", "",
-        *block(one), "",
-        f"**Two stage, step 1, decision: {n(dec)} tokens.** Only each function's name and description. The next "
+        *_code_block(one), "",
+        f"**Two stage, step 1, decision: {n_dec} tokens.** Only each function's name and description. The next "
         "token is the letter; one forward pass gives every function's probability. `none` is always last; if it "
         "wins, the answer ends here.", "",
-        *block(dec), "",
-        f"**Two stage, step 2, parameters: {n(par)} tokens**, added only after a function is chosen (here `{letter}`, "
+        *_code_block(dec), "",
+        f"**Two stage, step 2, parameters: {n_par} tokens**, added only after a function is chosen (here `{letter}`, "
         f"`{gold}`). A new turn appended to the same conversation, so the cache of step 1 is kept and the question "
         "isn't processed again. It holds only the chosen function's parameter JSON, keyed by parameter name (type, "
         "required, description, and enum and default when present), taken from the function's stored definition. "
         "The model then writes the arguments.", "",
-        *block(letter + par), "",
-        f"Total for this request: one stage {n(one)} tokens; two stage {n(dec)} + {n(par)} = {n(dec) + n(par)} "
-        f"tokens, of which the decision step reads {n(dec)} ({100 * (1 - n(dec) / n(one)):.0f}% less than one "
+        *_code_block(letter + par), "",
+        f"Total for this request: one stage {n_one} tokens; two stage {n_dec} + {n_par} = {n_dec + n_par} "
+        f"tokens, of which the decision step reads {n_dec} ({100 * (1 - n_dec / n_one):.0f}% less than one "
         "stage). The saving grows with the number of functions, since step 1 lists them briefly and step 2 shows only "
         "one. For a request with a single short function, the two stages together can be longer than one stage, "
         "because the parameter JSON is wordier than a one-line signature.", "",
@@ -96,7 +113,6 @@ def prompt_read(tok, base: str) -> list[str]:
     """Prompt tokens each model actually reads per request in the benchmark runs: the decision prompt always, the
     parameter turn only when it chose a function (full-json: its single prompt)."""
     exs = {e["id"]: e for e in load_examples()}
-    n = lambda t: len(encode(tok, t))  # noqa: E731
     cache: dict = {}
     rows = []
     for label, suffix, mode in APPROACHES:
@@ -111,20 +127,19 @@ def prompt_read(tok, base: str) -> list[str]:
             e = exs[r["id"]]
             tools = e["functions"] + ["none"]
             if mode == "full-json":
-                dec.append(cache.setdefault(("fj", r["id"]), n(build_prompt(tok, e["query"], tools, full_json=True))))
+                dec.append(cache.setdefault(("fj", r["id"]), _tok_len(tok, build_prompt(tok, e["query"], tools, full_json=True))))
                 par.append(0)
                 continue
-            dec.append(cache.setdefault(("dec", r["id"]), n(build_prompt(tok, e["query"], tools))))
+            dec.append(cache.setdefault(("dec", r["id"]), _tok_len(tok, build_prompt(tok, e["query"], tools))))
             fn = next((f for f in e["functions"] if f["name"] == r["tool"]), None)
-            par.append(cache.setdefault(("par", r["id"], r["tool"]), n(params_turn(tok, fn))) if fn else 0)
+            par.append(cache.setdefault(("par", r["id"], r["tool"]), _tok_len(tok, params_turn(tok, fn))) if fn else 0)
             chosen += fn is not None
         name = {"": "untrained", **{sfx: label for label, sfx, _, _ in FINETUNES}}[suffix]
-        mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
         if mode == "full-json":
-            rows.append([name, "`full-json` (one prompt, all signatures)", f"{mean(dec):.0f}", "–", "–", f"{mean(dec):.0f}"])
+            rows.append([name, "`full-json` (one prompt, all signatures)", f"{_mean(dec):.0f}", "–", "–", f"{_mean(dec):.0f}"])
         else:
-            rows.append([name, "two stage (`multipass` … `json+spec`)", f"{mean(dec):.0f}",
-                         f"{chosen} of {len(runs)}", f"{mean(par):.0f}", f"{mean(dec) + mean(par):.0f}"])
+            rows.append([name, "two stage (`multipass` … `json+spec`)", f"{_mean(dec):.0f}",
+                         f"{chosen} of {len(runs)}", f"{_mean(par):.0f}", f"{_mean(dec) + _mean(par):.0f}"])
     return [f"#### Prompt tokens actually read per request ({base}, untrained and finetuned)", "",
             "The prompt text is the same for the untrained and the finetuned models (same tokenizer, same prompts). "
             "What differs is how often step 2 is added: only when the model picks a function. Measured from the "
@@ -155,19 +170,18 @@ def fixed_set_section(tok, base: str) -> list[str]:
     n_req = next(r["n"] for r in res.values() if r)
     exs = load("data/eval.jsonl")
     if n_req < len(exs):
-        import random
-
         exs = random.Random(0).sample(exs, n_req)
-    n = lambda t: len(encode(tok, t))  # noqa: E731
     tools = list(TOOL_ORDER)
-    mean = lambda xs: sum(xs) / len(xs)  # noqa: E731
-    fixed = lambda kind: n(build_prompt(tok, "Q", tools, full_json=kind == "full-json", learned=kind == "learned")  # noqa: E731
-                           .split("Request:")[0] + "Request:")
+
+    def fixed_tokens(kind: str) -> int:
+        prompt = build_prompt(tok, "Q", tools, full_json=kind == "full-json", learned=kind == "learned")
+        return _tok_len(tok, prompt.split("Request:")[0] + "Request:")
+
     size = {
-        "full-json": mean([n(build_prompt(tok, e.query, tools, full_json=True)) for e in exs]),
-        "two-stage": mean([n(build_prompt(tok, e.query, tools))
-                           + (n(params_turn(tok, e.tool)) if e.tool != "none" else 0) for e in exs]),
-        "learned": mean([n(build_prompt(tok, e.query, tools, learned=True)) for e in exs]),
+        "full-json": _mean([_tok_len(tok, build_prompt(tok, e.query, tools, full_json=True)) for e in exs]),
+        "two-stage": _mean([_tok_len(tok, build_prompt(tok, e.query, tools))
+                            + (_tok_len(tok, params_turn(tok, e.tool)) if e.tool != "none" else 0) for e in exs]),
+        "learned": _mean([_tok_len(tok, build_prompt(tok, e.query, tools, learned=True)) for e in exs]),
     }
     rows = []
     for label, sfx, mode, kind in FIXED_SET:
@@ -175,7 +189,7 @@ def fixed_set_section(tok, base: str) -> list[str]:
         if not r or mode not in r["modes"]:
             continue
         s = r["modes"][mode]["summary"]
-        rows.append([label, f"{size[kind]:.0f}", str(fixed(kind)), pct(s["tool_accuracy"]),
+        rows.append([label, f"{size[kind]:.0f}", str(fixed_tokens(kind)), pct(s["tool_accuracy"]),
                      pct(s["full_call_accuracy"]), pct(s["valid_rate"]), f"{s['median_seconds']:.3f} s",
                      f"{s['mean_forward_calls']:.1f}", f"{s['mean_positions']:.0f}"])
     return ["### Fixed function set: learned functions vs listed functions", "",
@@ -200,15 +214,13 @@ def scaling_section(tok) -> list[str]:
     exs = load_examples()
     fns = list({f["name"]: f for e in exs for f in e["functions"]}.values())
     specs = [schema.normalize(f) for f in fns]
-    n = lambda t: len(encode(tok, t))  # noqa: E731
-    med = statistics.median
-    one = med([n(f"A. {schema.render(s)}\n") for s in specs])
-    brief = med([n(f"A. {schema.brief(s)}\n") for s in specs])
-    par = med([n(params_turn(tok, f)) for f in fns])
+    one = _med([_tok_len(tok, f"A. {schema.render(s)}\n") for s in specs])
+    brief = _med([_tok_len(tok, f"A. {schema.brief(s)}\n") for s in specs])
+    par = _med([_tok_len(tok, params_turn(tok, f)) for f in fns])
     q = sample(exs, QUICK_CHECK_PER_CATEGORY)
-    fix1 = med([n(one_stage_prompt(tok, e["query"], ["none"])) for e in q])
-    fix2 = med([n(build_prompt(tok, e["query"], ["none"])) for e in q])
-    fixl = med([n(build_prompt(tok, e["query"], [], learned=True)) for e in q])
+    fix1 = _med([_tok_len(tok, one_stage_prompt(tok, e["query"], ["none"])) for e in q])
+    fix2 = _med([_tok_len(tok, build_prompt(tok, e["query"], ["none"])) for e in q])
+    fixl = _med([_tok_len(tok, build_prompt(tok, e["query"], [], learned=True)) for e in q])
     rows = [[str(k), f"{fix1 + one * k:,.0f}", f"{fix2 + brief * k + par:,.0f}", f"{fixl:,.0f}"]
             for k in (1, 2, 4, 10, 25, 100)]
     return ["### Prompt size vs number of functions", "",
@@ -235,9 +247,8 @@ def bfcl_row(rows: list[dict], mode: str) -> list[str] | None:
     if not r:
         return None
     mu, ir = [x for x in r if x["category"] == "multiple"], [x for x in r if x["category"] == "irrelevance"]
-    avg = lambda xs, k: sum(x[k] for x in xs) / len(xs)  # noqa: E731
     dr, ac = sum(x.get("drafted", 0) for x in r), sum(x.get("accepted", 0) for x in r)
-    return [pct(avg(mu, "tool_ok")), pct(avg(mu, "call_ok")), pct(avg(mu, "valid")), pct(avg(ir, "call_ok")),
+    return [pct(_avg(mu, "tool_ok")), pct(_avg(mu, "call_ok")), pct(_avg(mu, "valid")), pct(_avg(ir, "call_ok")),
             f"{statistics.median(x['seconds'] for x in r):.3f} s", f"{statistics.mean(x['forward_calls'] for x in r):.1f}",
             f"{statistics.mean(x['positions'] for x in r):.0f}", f"{ac} / {dr} ({100 * ac / dr:.0f}%)" if dr else "–"]
 
@@ -293,11 +304,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bases", nargs="+", default=REPORT_BASES,
                     help=f"base short names to include (default: {' '.join(REPORT_BASES)})")
-    ap.add_argument("--readme", default="README.md")
     a = ap.parse_args()
     from transformers import AutoTokenizer
 
     bases = [b for b in a.bases if Path(f"outputs/bfcl/{b}/quick_check.json").exists()]
+    if not bases:
+        raise SystemExit(f"no quick_check.json found for any of {a.bases}")
+    toks = {b: AutoTokenizer.from_pretrained(models.hf_id(b)) for b in bases}
     reqs = [(e["query"], e["functions"] + ["none"], next(iter(e["gold"])) if e["gold"] else "none")
             for e in sample(load_examples(), QUICK_CHECK_PER_CATEGORY)]
 
@@ -323,7 +336,7 @@ def main():
 
     rows = []
     for b in bases:
-        s = prompt_sizes(AutoTokenizer.from_pretrained(models.hf_id(b)), reqs)
+        s = prompt_sizes(toks[b], reqs)
         rows.append([b, f"{s['one']:g} ({s['one_range'][0]}–{s['one_range'][1]})",
                      f"{s['dec']:g} ({s['dec_range'][0]}–{s['dec_range'][1]})", f"{s['par']:g}", f"{s['tot']:g}",
                      f"{100 * (1 - s['dec'] / s['one']):.0f}% smaller"])
@@ -334,9 +347,9 @@ def main():
           "(added only when a function is chosen).", "",
           table(["Tokenizer", "One stage", "Two stage: decision", "Two stage: parameters", "Two stage: total",
                  "Decision prompt vs one stage"], rows), ""]
-    L += prompt_example(AutoTokenizer.from_pretrained(models.hf_id(bases[0])))
+    L += prompt_example(toks[bases[0]])
     for b in bases:
-        L += prompt_read(AutoTokenizer.from_pretrained(models.hf_id(b)), b)
+        L += prompt_read(toks[b], b)
 
     hdr = ["Model", "Approach", "Right function (multiple)", "Fully correct call (multiple)",
            "Valid output (multiple)", "Declines correctly (irrelevance)", "Time per request (median)",
@@ -357,17 +370,13 @@ def main():
           f"{QUICK_CHECK_PER_CATEGORY} requests per category one request is {100 // QUICK_CHECK_PER_CATEGORY} points.", ""]
 
     for b in bases:
-        L += fixed_set_section(AutoTokenizer.from_pretrained(models.hf_id(b)), b)
-        L += scaling_section(AutoTokenizer.from_pretrained(models.hf_id(b)))
+        L += fixed_set_section(toks[b], b)
+        L += scaling_section(toks[b])
 
-    text = "\n".join(L)
-    Path("outputs/report.md").write_text("# Results\n\n" + text + "\n")
-    readme = Path(a.readme).read_text()
-    if START in readme and END in readme:
-        pre, rest = readme.split(START, 1)
-        Path(a.readme).write_text(pre + START + "\n" + text + "\n" + END + rest.split(END, 1)[1])
-        print("updated", a.readme)
-    print("wrote outputs/report.md")
+    out = Path("outputs/report.md")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("# Results\n\n" + "\n".join(L) + "\n")
+    print("wrote", out)
 
 
 if __name__ == "__main__":

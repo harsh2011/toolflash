@@ -22,9 +22,8 @@ import torch.nn.functional as F
 
 from . import models
 from .common import TrainConfig, load_base, pad_batch
-from .models import lora_targets
 from .data import ToolExample, load
-from .model import TOOL_ORDER, ToolCaller, build_prompt, target_ids
+from .model import TOOL_ORDER, ToolCaller, build_prompt, encode, target_ids
 
 
 def featurize(tok, ex: ToolExample, rng: random.Random, learned: bool = False) -> tuple[list[int], list[int]]:
@@ -43,7 +42,7 @@ def featurize(tok, ex: ToolExample, rng: random.Random, learned: bool = False) -
         tool = ex.tool
     if learned:  # fixed set, always in the same order: the prompt has no function list
         tools = list(TOOL_ORDER)
-    prompt = tok(build_prompt(tok, ex.query, tools, learned=learned), add_special_tokens=False)["input_ids"]
+    prompt = encode(tok, build_prompt(tok, ex.query, tools, learned=learned))
     ans, is_target = target_ids(tok, tools, tool, ex.arguments, learned)
     return prompt + ans, [len(prompt) + i for i, t in enumerate(is_target) if t]
 
@@ -126,7 +125,7 @@ def train(cfg: TrainConfig) -> Path:
         eval_ex = random.Random(0).sample(eval_ex, min(cfg.eval_limit, len(eval_ex)))
 
     model, tok = load_base(cfg.base_model, cfg.device)
-    targets = cfg.lora_targets or lora_targets(model, cfg.base_model)
+    targets = cfg.lora_targets or models.lora_targets(model, cfg.base_model)
     print(f"base model {models.hf_id(cfg.base_model)}, LoRA on {targets}", flush=True)
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
@@ -134,10 +133,11 @@ def train(cfg: TrainConfig) -> Path:
                                              target_modules=targets, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
     dev = next(model.parameters()).device
+    trainable = [p for p in model.parameters() if p.requires_grad]
 
     total = math.ceil(len(train_ex) / (cfg.batch_size * cfg.grad_accum)) * cfg.epochs
     warmup = max(1, int(total * cfg.warmup_ratio))
-    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=cfg.lr, weight_decay=cfg.weight_decay)
+    opt = torch.optim.AdamW(trainable, lr=cfg.lr, weight_decay=cfg.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (s + 1) / warmup if s < warmup else
                                               0.5 * (1 + math.cos(math.pi * min(1.0, (s - warmup) / max(1, total - warmup)))))
     print(f"train={len(train_ex)} eval={len(eval_ex)} device={dev} optimizer_steps={total}", flush=True)
@@ -175,10 +175,15 @@ def train(cfg: TrainConfig) -> Path:
             ids, mask, tpos = ids.to(dev), mask.to(dev), [feats[i][1] for i in idx]
             loss, correct = answer_loss(model, ids, mask, tpos)
             (loss / cfg.grad_accum).backward()
-            run_loss += loss.item(); run_n += 1; run_correct += correct; run_seen += len(idx)
+            run_loss += loss.item()
+            run_n += 1
+            run_correct += correct
+            run_seen += len(idx)
             if (bi + 1) % cfg.grad_accum == 0 or bi + 1 == len(batches):
-                torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0)
-                opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                opt.step()
+                sched.step()
+                opt.zero_grad(set_to_none=True)
                 step += 1
                 if step % cfg.log_every == 0:
                     b = loss_and_kl(model, ids, mask, tpos)  # KL of the latest batch, after this update

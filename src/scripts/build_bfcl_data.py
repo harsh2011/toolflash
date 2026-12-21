@@ -20,14 +20,13 @@ Run:  uv run python src/scripts/build_bfcl_data.py [--n-pos 600 --n-neg 400 --n-
 from __future__ import annotations
 
 import argparse
-import json
 import random
 import sys
 from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from benchmark_bfcl import DATA, REPO, read_jsonl  # noqa: E402
+from benchmark_bfcl import DATA, download, read_jsonl  # noqa: E402
 
 from toolflash import schema  # noqa: E402
 from toolflash.data import ToolExample, save  # noqa: E402
@@ -37,16 +36,6 @@ SOURCES = ["BFCL_v3_live_simple.json", "possible_answer/BFCL_v3_live_simple.json
            "possible_answer/BFCL_v3_live_multiple.json", "BFCL_v3_live_irrelevance.json"]
 TEST = ["BFCL_v3_multiple.json", "BFCL_v3_irrelevance.json"]
 MAX_FUNCTIONS = 25  # letters A-Z, one is `none`
-
-
-def fetch(files: list[str]) -> None:
-    from huggingface_hub import hf_hub_download
-
-    DATA.mkdir(parents=True, exist_ok=True)
-    for f in files:
-        out = DATA / f.replace("/", "_")
-        if not out.exists():
-            out.write_bytes(Path(hf_hub_download(REPO, f, repo_type="dataset")).read_bytes())
 
 
 def query_of(r: dict) -> str:
@@ -111,7 +100,7 @@ def main():
     ap.add_argument("--out-dir", default="data")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
-    fetch(SOURCES + TEST)
+    download(SOURCES + TEST)
     test_fns = {f["name"] for t in TEST for r in read_jsonl(DATA / t) for f in r["function"]}
     test_q = {query_of(r) for t in TEST for r in read_jsonl(DATA / t)}
 

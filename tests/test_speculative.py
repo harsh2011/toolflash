@@ -10,12 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from toolflash.models import default_adapter
 import torch
 
 from toolflash import schema
 from toolflash.model import MAX_DRAFT_TOKENS, ToolCaller, _CachedRun
+from toolflash.models import default_adapter
 
 # ---- fakes ----------------------------------------------------------------------------------------------
 
